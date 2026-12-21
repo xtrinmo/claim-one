@@ -236,8 +236,8 @@ private fun Modifier.springPress(enabled: Boolean = true, reducedMotion: Boolean
 
 @Composable
 private fun iOSTopToast(text: String?, onDismiss: () -> Unit) {
-    if (!AnimationPreferences.master || AnimationPreferences.toastStyle == "off") return
-    if (AnimationPreferences.toastStyle == "simple") {
+    if (AnimationPreferences.toastStyle == "off") return
+    if (!AnimationPreferences.master || AnimationPreferences.toastStyle == "simple") {
         if (text != null) Surface(color = Color(0xFF202020), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clickable(onClick = onDismiss)) { Text(text, color = Ink, modifier = Modifier.padding(14.dp), maxLines = 2) }
         return
     }
