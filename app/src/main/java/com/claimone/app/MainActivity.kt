@@ -1606,7 +1606,7 @@ private fun LoginAnywhereSheet(onDismiss: () -> Unit, onOpenProvider: (String) -
         }.getOrNull()
     }
     val context = LocalContext.current
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Panel, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetGesturesEnabled = AnimationPreferences.enabled(AnimationPreferences.sheetSpringSwipe), containerColor = Panel, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         tonalElevation = 0.dp, dragHandle = { SheetDragHandle() }) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
