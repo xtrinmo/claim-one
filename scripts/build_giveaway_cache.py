@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import concurrent.futures
+import http.client
 import json
 import re
 import sys
@@ -22,6 +23,10 @@ EPIC_URL = "https://store-site-backend-static.ak.epicgames.com/freeGamesPromotio
 CHEAPSHARK_URL = "https://www.cheapshark.com/api/1.0/deals"
 FREETOGAME_URL = "https://www.freetogame.com/api/games"
 MIDDLEMAN_HOSTS = {"gamerpower.com", "www.gamerpower.com", "cheapshark.com", "www.cheapshark.com", "freetogame.com", "www.freetogame.com"}
+STORE_HOSTS = {
+    "store.steampowered.com", "store.epicgames.com", "gog.com", "humblebundle.com",
+    "play.google.com", "apps.apple.com", "itch.io", "apps.microsoft.com",
+}
 
 
 def fetch(url: str, accept: str = "application/json", timeout: int = 25) -> bytes:
@@ -39,8 +44,16 @@ def safe_public_https(url: str) -> bool:
         return False
 
 
+def verified_store_url(url: str) -> bool:
+    if not safe_public_https(url):
+        return False
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    return any(host == store or host.endswith("." + store) for store in STORE_HOSTS)
+
+
 def resolve_direct_url(url: str, source: str = "") -> str:
-    """Follow public redirects, but never return one of the source/aggregator domains."""
+    """Follow redirects, returning only recognized storefront URLs."""
     candidate = (url or "").strip()
     if not safe_public_https(candidate):
         return ""
@@ -49,9 +62,10 @@ def resolve_direct_url(url: str, source: str = "") -> str:
         with urllib.request.urlopen(request, timeout=12) as response:
             final_url = response.geturl()
         host = (urlparse(final_url).hostname or "").lower()
-        if safe_public_https(final_url) and host not in MIDDLEMAN_HOSTS:
+        if safe_public_https(final_url) and host not in MIDDLEMAN_HOSTS and verified_store_url(final_url):
             return final_url
-    except (urllib.error.URLError, TimeoutError, ValueError):
+    except (urllib.error.URLError, TimeoutError, ValueError, OSError, http.client.HTTPException):
+        # One unavailable or abruptly closed redirect must not abort the whole feed.
         pass
     return ""
 
@@ -139,17 +153,23 @@ def cheapshark_rows() -> list[dict]:
     try:
         stores = json.loads(fetch("https://www.cheapshark.com/api/1.0/stores"))
         store_names = {str(item.get("storeID")): str(item.get("storeName", "")) for item in stores if item.get("isActive") == 1}
-        requests = [
-            f"{CHEAPSHARK_URL}?upperPrice=0&pageSize=60",
-            f"{CHEAPSHARK_URL}?pageNumber=0&pageSize=60&sortBy=Savings&desc=0",
-        ]
-        deals = []
-        for url in requests:
-            deals.extend(json.loads(fetch(url)))
-        return normalize_cheapshark(deals, store_names)
-    except (urllib.error.URLError, TimeoutError, ValueError, TypeError) as error:
-        print(f"CheapShark source skipped: {error}", file=sys.stderr)
-        return []
+    except (urllib.error.URLError, TimeoutError, ValueError, TypeError, OSError) as error:
+        print(f"CheapShark stores unavailable: {error}", file=sys.stderr)
+        store_names = {}
+
+    requests = [
+        f"{CHEAPSHARK_URL}?upperPrice=0.01&pageSize=60",
+        f"{CHEAPSHARK_URL}?pageNumber=0&pageSize=60&sortBy=Savings&desc=0",
+    ]
+    deals = []
+    for url in requests:
+        try:
+            payload = json.loads(fetch(url))
+            if isinstance(payload, list):
+                deals.extend(payload)
+        except (urllib.error.URLError, TimeoutError, ValueError, TypeError, OSError) as error:
+            print(f"CheapShark deals request skipped: {error}", file=sys.stderr)
+    return normalize_cheapshark(deals, store_names)
 
 
 def freetogame_rows() -> list[dict]:

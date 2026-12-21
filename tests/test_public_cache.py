@@ -1,5 +1,7 @@
+import http.client
 import importlib.util
 import unittest
+from unittest.mock import patch
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -56,6 +58,17 @@ class PublicCacheTests(unittest.TestCase):
         self.assertEqual(rows[0]["claim_url"], epic["claim_url"])
         self.assertEqual(rows[0]["description"], "A real description")
         self.assertEqual(counts["GamerPower"], 1)
+
+    def test_redirect_disconnect_is_ignored(self):
+        with patch.object(CACHE.urllib.request, "urlopen", side_effect=http.client.RemoteDisconnected("closed")):
+            self.assertEqual(CACHE.resolve_direct_url("https://gamerpower.com/giveaway"), "")
+
+    def test_redirect_only_accepts_recognized_storefronts(self):
+        with patch.object(CACHE.urllib.request, "urlopen") as urlopen:
+            urlopen.return_value.__enter__.return_value.geturl.return_value = "https://store.steampowered.com/app/123/"
+            self.assertEqual(CACHE.resolve_direct_url("https://gamerpower.com/giveaway"), "https://store.steampowered.com/app/123/")
+            urlopen.return_value.__enter__.return_value.geturl.return_value = "https://publisher.example.com/"
+            self.assertEqual(CACHE.resolve_direct_url("https://gamerpower.com/giveaway"), "")
 
     def test_rejects_non_https_and_local_feed_urls(self):
         self.assertFalse(CACHE.safe_public_https("http://example.test/feed.xml"))
