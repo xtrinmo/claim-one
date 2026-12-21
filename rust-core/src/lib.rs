@@ -417,10 +417,10 @@ fn totp(secret: &str, timestamp: u64, algorithm: &str, digits: u32, period: u64)
     let code = number % 10_u64.pow(digits);
     digest.zeroize();
     key.zeroize();
-    Ok(CurrentTotp { code: format!("{code:0digits$}"), seconds_left: period - timestamp % period })
+    Ok(CurrentTotp { code: format!("{code:0width$}", width = digits as usize), seconds_left: period - timestamp % period })
 }
 
-fn hotp<M: Mac>(key: &[u8], counter: u64) -> Result<Vec<u8>, String> {
+fn hotp<M: Mac + hmac::digest::KeyInit>(key: &[u8], counter: u64) -> Result<Vec<u8>, String> {
     let mut mac = <M as Mac>::new_from_slice(key).map_err(|_| "Invalid TOTP key".to_string())?;
     mac.update(&counter.to_be_bytes());
     Ok(mac.finalize().into_bytes().to_vec())
@@ -662,6 +662,14 @@ mod tests {
         assert_eq!(format!("{:08}", number % 100_000_000), "94287082");
         digest.iter_mut().for_each(|byte| *byte = 0);
         key.zeroize();
+    }
+
+    #[test]
+    fn rfc6238_known_totp_vector_sha1() {
+        let secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+        let result = totp(secret, 59, "SHA1", 8, 30).unwrap();
+        assert_eq!(result.code, "94287082");
+        assert_eq!(result.seconds_left, 1);
     }
 
     #[test]
