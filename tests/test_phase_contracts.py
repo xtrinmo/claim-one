@@ -132,6 +132,7 @@ class PhaseContracts(unittest.TestCase):
         self.assertIn('AnimationPreferences.enabled(AnimationPreferences.shimmer)', source)
         self.assertIn('AnimationPreferences.toastStyle == "off"', source)
         self.assertIn('sheetGesturesEnabled = AnimationPreferences.enabled(AnimationPreferences.sheetSpringSwipe)', source)
+        self.assertIn('AnimationPreferences.enabled(AnimationPreferences.pullElastic)', source)
         self.assertIn('AnimationPreferences.save(context, "anim_speed", value)', source)
 
 if __name__ == "__main__":
