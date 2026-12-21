@@ -145,7 +145,7 @@ impl VaultManager {
         OsRng.fill_bytes(&mut salt);
         let key = derive_key(&password, &salt)?;
         let data = VaultData { version: FORMAT_VERSION, accounts: Vec::new() };
-        let envelope = encrypt(&data, &salt, key.as_ref())?;
+        let envelope = encrypt(&data, &salt, &*key)?;
         self.write_envelope(&envelope)?;
         self.unlocked = Some(UnlockedVault { key, salt, data, last_activity: Instant::now() });
         Ok(())
@@ -237,7 +237,7 @@ impl VaultManager {
         unlocked.last_activity = Instant::now();
         let mut salt = [0_u8; 16]; OsRng.fill_bytes(&mut salt);
         let key = derive_key(&recovery_code, &salt)?;
-        let envelope = encrypt(&unlocked.data, &salt, key.as_ref())?;
+        let envelope = encrypt(&unlocked.data, &salt, &*key)?;
         serde_json::to_string(&envelope).map_err(|error| format!("Could not encode recovery backup: {error}"))
     }
 
@@ -258,7 +258,7 @@ impl VaultManager {
 
     fn persist(&mut self) -> Result<(), String> {
         let unlocked = self.unlocked.as_ref().ok_or_else(|| "Vault is locked".to_string())?;
-        let envelope = encrypt(&unlocked.data, &unlocked.salt, unlocked.key.as_ref())?;
+        let envelope = encrypt(&unlocked.data, &unlocked.salt, &*unlocked.key)?;
         self.write_envelope(&envelope)
     }
 
