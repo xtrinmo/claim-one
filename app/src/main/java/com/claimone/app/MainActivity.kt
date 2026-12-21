@@ -1192,11 +1192,11 @@ private fun FreeScreen(
     )
     val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "cover-shimmer")
     val shimmer by transition.animateFloat(
-        initialValue = 0f, targetValue = 1f,
-        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-            animation = androidx.compose.animation.core.tween(1100, easing = androidx.compose.animation.core.LinearEasing),
+        initialValue = 0f, targetValue = if (AnimationPreferences.enabled(AnimationPreferences.shimmer)) 1f else 0f,
+        animationSpec = if (AnimationPreferences.enabled(AnimationPreferences.shimmer)) androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween((1100 * animationDurationScale()).toInt(), easing = androidx.compose.animation.core.LinearEasing),
             repeatMode = androidx.compose.animation.core.RepeatMode.Restart,
-        ), label = "cover-shimmer-offset",
+        ) else androidx.compose.animation.core.snap(), label = "cover-shimmer-offset",
     )
     LaunchedEffect(painter.state, source) {
         if (painter.state is AsyncImagePainter.State.Error && BuildConfig.DEBUG) {
@@ -1455,7 +1455,7 @@ private fun LoginFlowSheet(
     account: AccountSummary, onDismiss: () -> Unit, onOpenProvider: () -> Unit,
     onCopyEmail: () -> Unit, onCopyPassword: () -> Unit, onCopyCode: () -> Unit, onConfirmLogin: () -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Panel, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetGesturesEnabled = AnimationPreferences.enabled(AnimationPreferences.sheetSpringSwipe), containerColor = Panel, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         tonalElevation = 0.dp, dragHandle = { SheetDragHandle() }) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Login to ${account.account_type}", color = Ink, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp,
@@ -1553,6 +1553,7 @@ private fun AccountsScreen(
     if (showAdd) {
         val filteredProviders = ACCOUNT_PROVIDERS.filter { it.name.contains(providerSearch, true) }
         ModalBottomSheet(
+            sheetGesturesEnabled = AnimationPreferences.enabled(AnimationPreferences.sheetSpringSwipe),
             onDismissRequest = { showAdd = false }, containerColor = Panel,
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), tonalElevation = 0.dp,
             dragHandle = { SheetDragHandle() },
