@@ -133,8 +133,8 @@ class FreeDataStore(private val context: Context) {
     suspend fun toggleSaved(id: String) = toggleSet(savedKey, id)
     suspend fun addWishlist(keyword: String) { context.freePrefs.edit { prefs -> prefs[wishlistKey] = prefs[wishlistKey].orEmpty() + keyword.trim().lowercase() } }
     suspend fun removeWishlist(keyword: String) { context.freePrefs.edit { prefs -> prefs[wishlistKey] = prefs[wishlistKey].orEmpty() - keyword } }
-    suspend fun updateKnown(ids: Set<String>) { context.freePrefs.edit { prefs -> prefs[knownKey] = (prefs[knownKey].orEmpty() + ids).takeLast(500).toSet() } }
-    suspend fun markNotified(id: String) { context.freePrefs.edit { prefs -> prefs[notifiedKey] = (prefs[notifiedKey].orEmpty() + id).takeLast(1000).toSet() } }
+    suspend fun updateKnown(ids: Set<String>) { context.freePrefs.edit { prefs -> prefs[knownKey] = (prefs[knownKey].orEmpty() + ids).toList().takeLast(500).toSet() } }
+    suspend fun markNotified(id: String) { context.freePrefs.edit { prefs -> prefs[notifiedKey] = (prefs[notifiedKey].orEmpty() + id).toList().takeLast(1000).toSet() } }
     suspend fun setNotificationType(type: String, enabled: Boolean) { context.freePrefs.edit { it[booleanPreferencesKey(typePrefix + type)] = enabled } }
     suspend fun setNotificationPlatform(platform: String, enabled: Boolean) { context.freePrefs.edit { it[booleanPreferencesKey(platformPrefix + platform.lowercase())] = enabled } }
     suspend fun setPlatformEnabled(platform: String, enabled: Boolean) { context.freePrefs.edit { p -> p[enabledPlatformsKey] = if (enabled) p[enabledPlatformsKey].orEmpty() + platform else p[enabledPlatformsKey].orEmpty() - platform } }

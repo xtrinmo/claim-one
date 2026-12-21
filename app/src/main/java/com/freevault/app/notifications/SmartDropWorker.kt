@@ -18,6 +18,7 @@ import com.freevault.app.MainActivity
 import com.freevault.app.data.FreeDataStore
 import com.freevault.app.data.GamerPower
 import com.freevault.app.data.claimUrl
+import com.freevault.app.data.stableId
 import com.freevault.app.security.NativeVault
 import com.freevault.app.security.NotificationCandidate
 import kotlinx.coroutines.Dispatchers

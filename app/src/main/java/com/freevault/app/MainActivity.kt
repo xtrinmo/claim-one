@@ -607,6 +607,7 @@ private fun FreeScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ClaimDialog(item: Giveaway, accounts: List<AccountSummary>, onDismiss: () -> Unit, onOpen: (Giveaway, AccountSummary?) -> Unit) {
     var chosen by remember { mutableStateOf<AccountSummary?>(null) }
