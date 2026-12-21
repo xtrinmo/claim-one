@@ -69,3 +69,10 @@ Product promise: **play more, miss nothing, keep accounts safe, one app**. The t
 - Package ID: `com.claimone.app`.
 - Current published baseline: `v0.1.0-beta.2` (debug-signed testing APKs).
 - CI outputs ABI-specific arm64-v8a and armeabi-v7a APKs only. Do not publish new APKs until build, install, and runtime checks pass.
+
+
+## Animation preferences
+
+- [x] Persistent Animation settings for the micro-animation master switch, press spring, sheet drag gestures, toast style, pull-to-refresh action, shimmer, and animation speed.
+- [x] Preserve the existing haptics preference and locked four-tab navigation.
+- [ ] Verify native sheet spring tuning and pull-to-refresh elastic suppression on-device; Compose Material 3 exposes sheet gesture enablement and refresh callbacks here, but not a direct per-component spring/elastic switch through the current screen APIs.
