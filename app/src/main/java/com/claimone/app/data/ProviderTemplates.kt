@@ -26,7 +26,13 @@ val PROVIDERS = listOf(
     ProviderTemplate("Xbox", "X", "https://login.microsoftonline.com/", "https://account.microsoft.com/security", true),
     ProviderTemplate("PlayStation", "PS", "https://www.playstation.com/", "https://www.playstation.com/acct/security/", true),
     ProviderTemplate("Nintendo", "N", "https://accounts.nintendo.com/", "https://accounts.nintendo.com/", true),
+    ProviderTemplate("Prime Gaming", "P", "https://www.amazon.com/ap/signin", "https://gaming.amazon.com/home", false),
+    ProviderTemplate("Spotify", "S", "https://accounts.spotify.com/login", "https://www.spotify.com/account/overview/", false),
+    ProviderTemplate("Custom", "+", "", "", true),
 )
+
+val ACCOUNT_PROVIDERS = listOf("Steam", "Epic", "GOG", "Xbox", "PlayStation", "Ubisoft", "EA", "Prime Gaming", "Spotify", "Discord", "Google", "Custom")
+    .mapNotNull { name -> PROVIDERS.firstOrNull { it.name == name } }
 
 fun providerTemplate(name: String): ProviderTemplate? = PROVIDERS.firstOrNull { it.name.equals(name, ignoreCase = true) }
 val ACCOUNT_TEMPLATES = PROVIDERS.map { it.name }

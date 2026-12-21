@@ -12,15 +12,36 @@ import android.os.Handler
 import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.content.Context
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -142,6 +163,61 @@ class MainActivity : FragmentActivity() {
 
 private object PairingScanRelay { var onScanned: ((String) -> Unit)? = null }
 
+private fun reducedMotionEnabled(context: Context): Boolean {
+    val scale = runCatching {
+        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+    }.getOrElse { 1f }
+    return scale <= 0f
+}
+
+@Composable
+private fun Modifier.springPress(enabled: Boolean = true, reducedMotion: Boolean = false, onTap: () -> Unit): Modifier {
+    val scale = remember { Animatable(1f) }
+    val scope = rememberCoroutineScope()
+    return if (!enabled) this else if (reducedMotion) this.clickable(onClick = onTap)
+    else this
+        .pointerInput(onTap) {
+            detectTapGestures(
+                onPress = {
+                    scope.launch { scale.animateTo(0.97f, spring(stiffness = 700f, dampingRatio = 0.72f)) }
+                    val released = tryAwaitRelease()
+                    scope.launch { scale.animateTo(1f, spring(stiffness = 420f, dampingRatio = 0.58f)) }
+                    if (released) onTap()
+                },
+                onCancel = { scope.launch { scale.animateTo(1f, spring(stiffness = 420f, dampingRatio = 0.58f)) } },
+            )
+        }
+        .graphicsLayer(scaleX = scale.value, scaleY = scale.value)
+}
+
+@Composable
+private fun iOSTopToast(text: String?, onDismiss: () -> Unit) {
+    AnimatedVisibility(
+        visible = text != null,
+        enter = fadeIn(tween(180)) + slideInVertically(animationSpec = spring(stiffness = 520f, dampingRatio = 0.78f), initialOffsetY = { -it }),
+        exit = fadeOut(tween(140)) + slideOutVertically(animationSpec = spring(stiffness = 620f, dampingRatio = 0.82f), targetOffsetY = { -it }),
+    ) {
+        Box(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.TopCenter) {
+            Surface(color = Color(0xFF202020), shape = RoundedCornerShape(18.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF3A3A3A)),
+                modifier = Modifier.pointerInput(onDismiss) {
+                    var offset = 0f
+                    detectVerticalDragGestures(
+                        onVerticalDrag = { _, delta -> offset += delta },
+                        onDragEnd = { if (offset < -18f) onDismiss() },
+                        onDragCancel = { offset = 0f },
+                    )
+                }.clickable(onClick = onDismiss).shadow(16.dp, RoundedCornerShape(18.dp), ambientColor = Color.Black, spotColor = Color.Black)) {
+                Row(Modifier.padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(Color.White))
+                    Spacer(Modifier.width(9.dp))
+                    Text(text.orEmpty(), color = Ink, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int) {
@@ -184,6 +260,7 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int) {
     var currentDeepLink by remember { mutableStateOf(incomingUri?.lastPathSegment) }
     val snackbar = remember { SnackbarHostState() }
     val clipboard = LocalClipboardManager.current
+    val reduceMotion = remember(context) { reducedMotionEnabled(context) }
 
     suspend fun refresh() {
         busy = true
@@ -241,7 +318,17 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int) {
             }
         }
     }
-    LaunchedEffect(message) { message?.let { snackbar.showSnackbar(it); message = null } }
+    var topToast by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(message) {
+        message?.let {
+            topToast = it
+            snackbar.showSnackbar(it)
+        }
+        message = null
+    }
+    LaunchedEffect(topToast) {
+        topToast?.let { delay(2600); topToast = null }
+    }
     LaunchedEffect(currentDeepLink, items) {
         val id = currentDeepLink?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
         if (items.isEmpty()) return@LaunchedEffect
@@ -324,7 +411,9 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int) {
 
         Scaffold(
             containerColor = Canvas,
-            snackbarHost = { SnackbarHost(snackbar) },
+            snackbarHost = {
+                iOSTopToast(topToast) { topToast = null }
+            },
             bottomBar = {
                 FloatingPillNav(current = page, bangla = isBangla, onSelect = { page = it })
             },
@@ -333,7 +422,31 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int) {
                 TopHeader(page, offline, busy, isBangla, showLock = protectionEnabled, onRefresh = { scope.launch { refresh() } }, onSearch = { showUniversalSearch = true }, onMore = { page = "Profile" }, onLock = {
                     NativeVault.lock(); status = NativeVault.status(); accounts = emptyList()
                 })
-                AnimatedContent(targetState = page, label = "tab") { target ->
+                Box(Modifier.fillMaxSize().pointerInput(page) {
+                    var dragDelta = 0f
+                    detectHorizontalDragGestures(
+                        onHorizontalDrag = { _, delta -> dragDelta += delta },
+                        onDragEnd = {
+                            val tabs = listOf("Free", "Accounts", "Auth", "Devices")
+                            val index = tabs.indexOf(page)
+                            val threshold = 80f
+                            if (dragDelta < -threshold && index < tabs.lastIndex) page = tabs[index + 1]
+                            else if (dragDelta > threshold && index > 0) page = tabs[index - 1]
+                            dragDelta = 0f
+                        },
+                        onDragCancel = { dragDelta = 0f },
+                    )
+                }) {
+                AnimatedContent(targetState = page, label = "tab",
+                    transitionSpec = {
+                        val tabs = listOf("Free", "Accounts", "Auth", "Devices")
+                        val from = tabs.indexOf(initialState).coerceAtLeast(0)
+                        val to = tabs.indexOf(targetState).coerceAtLeast(0)
+                        if (to >= from) (slideInHorizontally(tween(280)) { it } + fadeIn(tween(220))) togetherWith
+                            (slideOutHorizontally(tween(220)) { -it / 3 } + fadeOut(tween(160)))
+                        else (slideInHorizontally(tween(280)) { -it } + fadeIn(tween(220))) togetherWith
+                            (slideOutHorizontally(tween(220)) { it / 3 } + fadeOut(tween(160)))
+                    }) { target ->
                     when (target) {
                         "Home" -> HomeScreen(items = items, accounts = accounts, claimedCount = claimed.size, onNavigate = { page = it }, onOffer = { selectedDetail = it })
                         "Library" -> LibraryScreen(
@@ -347,12 +460,34 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int) {
                             onDetail = { selectedDetail = it }, onCopyCode = { copyText(context, it); message = "Public coupon code copied" },
                             onClaim = { selectedClaim = it },
                             onRetry = { scope.launch { refresh() } },
-                            onToggleClaimed = { item -> scope.launch {
-                                if (item.id in claimed) store.unmarkClaimed(item.id) else store.markClaimed(item)
-                                claimed = store.claimed(); claimedLibrary = store.claimedLibrary()
-                            } },
-                            onToggleSaved = { item -> scope.launch { store.toggleSaved(item.id); saved = store.saved() } },
+                            onToggleClaimed = { item ->
+                                val before = claimed
+                                val beforeLibrary = claimedLibrary
+                                val next = if (item.id in claimed) claimed - item.id else claimed + item.id
+                                claimed = next
+                                claimedLibrary = if (item.id in beforeLibrary.map { it.id }) beforeLibrary.filter { it.id != item.id } else beforeLibrary + item
+                                scope.launch {
+                                    runCatching {
+                                        if (item.id in before) store.unmarkClaimed(item.id) else store.markClaimed(item)
+                                    }.onSuccess {
+                                        claimed = store.claimed(); claimedLibrary = store.claimedLibrary()
+                                    }.onFailure {
+                                        claimed = before; claimedLibrary = beforeLibrary; topToast = "Could not update library"
+                                    }
+                                }
+                            },
+                            onToggleSaved = { item ->
+                                val before = saved
+                                val next = if (item.id in saved) saved - item.id else saved + item.id
+                                saved = next
+                                scope.launch {
+                                    runCatching { store.toggleSaved(item.id) }
+                                        .onSuccess { saved = store.saved() }
+                                        .onFailure { saved = before; topToast = "Could not save offer" }
+                                }
+                            },
                             onBuzz = { if (hapticsEnabled) haptic(context) },
+                            reduceMotion = reduceMotion,
                         )
                         "Accounts" -> AccountsScreen(
                             accounts = accounts,
@@ -406,8 +541,21 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int) {
                         }, onLanguageChanged = { isBangla = it }, onMessage = { message = it }, onNavigate = { page = it }, onBackup = { page = "Profile" }, onDevices = { page = "Devices" }, onLock = {
                             NativeVault.lock(); status = NativeVault.status(); accounts = emptyList()
                         })
+                        "Settings" -> SettingsScreen(store, hapticsEnabled, protectionEnabled, language, onHapticsChanged = { hapticsEnabled = it }, onProtectionToggle = { enabled ->
+                            if (enabled) showProtectionSheet = true
+                            else BiometricVault.prompt(activity, { deviceKey ->
+                                context.getSharedPreferences("claimone_app", Context.MODE_PRIVATE).edit().putString("device_vault_key", deviceKey)
+                                    .putBoolean("vault_lock_enabled", false).apply()
+                                BiometricVault.disable(context); protectionEnabled = false; message = "App lock turned off"
+                            }, { message = it }), onLanguageChanged = { isBangla = it }, onMessage = { message = it }, onNavigate = { page = it }, onBackupImported = {
+                                protectionEnabled = false
+                                scope.launch { refreshAccounts() }
+                            }, onExportPassword = { requestExportPassword = true }, onLock = {
+                                NativeVault.lock(); status = NativeVault.status(); accounts = emptyList()
+                            })
                         else -> HomeScreen(items, accounts, claimed.size, onNavigate = { page = it }, onOffer = { selectedDetail = it })
                     }
+                }
                 }
             }
         }
@@ -664,8 +812,14 @@ private fun FloatingPillNav(current: String, bangla: Boolean, onSelect: (String)
                 tabs.forEach { (name, icon) ->
                     val selected = current == name
                     val label = labels[name] ?: name
+                    val selectedScale by animateFloatAsState(
+                        targetValue = if (selected) 1f else 0.92f,
+                        animationSpec = spring(stiffness = 520f, dampingRatio = 0.72f),
+                        label = "nav-selected-scale-$name",
+                    )
                     Box(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 2.dp)
                         .clip(RoundedCornerShape(28.dp)).background(if (selected) Color.White else Color.Transparent)
+                        .graphicsLayer(scaleX = selectedScale, scaleY = selectedScale)
                         .clickable { onSelect(name) }, contentAlignment = Alignment.Center) {
                         if (selected) {
                             Row(Modifier.fillMaxWidth().padding(horizontal = 3.dp), verticalAlignment = Alignment.CenterVertically,
@@ -794,6 +948,7 @@ private fun FreeScreen(
     onSearch: (String) -> Unit, onPlatform: (String) -> Unit, onSort: (String) -> Unit, onOfferKind: (String) -> Unit,
     onDetail: (Giveaway) -> Unit, onCopyCode: (String) -> Unit, onRetry: () -> Unit,
     onClaim: (Giveaway) -> Unit, onToggleClaimed: (Giveaway) -> Unit, onToggleSaved: (Giveaway) -> Unit, onBuzz: () -> Unit,
+    reduceMotion: Boolean,
 ) {
     var sortMenu by remember { mutableStateOf(false) }
     val kinds = listOf("All", "Ending soon", "Free games", "DLC", "Loot", "Coupons", "Deals", "Free to play")
@@ -865,7 +1020,7 @@ private fun FreeScreen(
             EmptyCard(if (offline) "No saved offers" else if (offerKind == "Coupons") "No public coupon codes right now" else "No matching offers",
                 if (offline) "Connect once to download offers. The last valid cache is preserved." else "Try another platform or category. Pull down or tap refresh to check again.", onRetry)
         } else items(filtered, key = { it.id }) { offer ->
-            GiveawayCard(offer, offer.id in claimed, offer.id in saved, onOpen = { onDetail(offer) }, onClaim = { onClaim(offer); onBuzz() },
+            GiveawayCard(offer, offer.id in claimed, offer.id in saved, reduceMotion, onOpen = { onDetail(offer) }, onClaim = { onClaim(offer); onBuzz() },
                 onSave = { onToggleSaved(offer) }, onClaimed = { onToggleClaimed(offer) }, onCopyCode = { onCopyCode(offer.code) })
         }
     }
@@ -888,11 +1043,11 @@ private fun FreeScreen(
 }
 
 @Composable private fun GiveawayCard(
-    item: Giveaway, claimed: Boolean, saved: Boolean, onOpen: () -> Unit, onClaim: () -> Unit,
+    item: Giveaway, claimed: Boolean, saved: Boolean, reduceMotion: Boolean = false, onOpen: () -> Unit, onClaim: () -> Unit,
     onSave: () -> Unit, onClaimed: () -> Unit, onCopyCode: () -> Unit,
 ) {
-    Surface(shape = RoundedCornerShape(24.dp), color = SurfaceWhite, border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
-        Column(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(16.dp)) {
+    Surface(modifier = Modifier.springPress(!reduceMotion, reduceMotion, onOpen), shape = RoundedCornerShape(24.dp), color = SurfaceWhite, border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
             CoverImage(item, Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp)))
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.Top) {
@@ -1264,12 +1419,25 @@ private fun AccountsScreen(
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { providerSearch = ""; showAdd = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = RoundedCornerShape(24.dp)) {
-                    Icon(Icons.Filled.Add, null); Spacer(Modifier.width(8.dp)); Text("Add account")
-                }
-                OutlinedButton(onClick = { showLoginAnywhere = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(24.dp)) {
-                    Icon(Icons.Filled.QrCode2, null); Spacer(Modifier.width(8.dp)); Text("Login Anywhere")
+            Surface(Modifier.fillMaxWidth(), color = Panel, shape = RoundedCornerShape(24.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("ACCOUNT VAULT", color = Muted, fontSize = 10.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, letterSpacing = 1.6.sp)
+                            Text("${accounts.size} ${if (accounts.size == 1) "connected" else "accounts"}", color = Ink, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        Surface(color = SurfaceWhite, shape = CircleShape, border = androidx.compose.foundation.BorderStroke(1.dp, Border), modifier = Modifier.size(44.dp)) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Icon(Icons.Filled.Shield, null, tint = Ink, modifier = Modifier.size(20.dp)) }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { providerSearch = ""; showAdd = true }, modifier = Modifier.weight(1f).height(52.dp), shape = RoundedCornerShape(16.dp)) {
+                            Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Add account", maxLines = 1, softWrap = false)
+                        }
+                        OutlinedButton(onClick = { showLoginAnywhere = true }, modifier = Modifier.weight(1f).height(52.dp), shape = RoundedCornerShape(16.dp)) {
+                            Icon(Icons.Filled.QrCode2, null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Login Anywhere", maxLines = 1, softWrap = false, fontSize = 12.sp)
+                        }
+                    }
                 }
             }
         }
@@ -1421,7 +1589,7 @@ private fun SheetDragHandle() {
         if (account.has_totp) while (true) { code = runCatching { NativeVault.totp(account.id) }.getOrNull(); delay(1000) }
     }
     Surface(color = SurfaceWhite, shape = RoundedCornerShape(24.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
-        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(44.dp).clip(CircleShape).background(Panel), contentAlignment = Alignment.Center) {
                     Text(providerTemplate(account.account_type)?.mark ?: account.account_type.take(1), color = Color.White, fontWeight = FontWeight.SemiBold)
@@ -1434,7 +1602,7 @@ private fun SheetDragHandle() {
                     Text(if (account.logged_in) "Logged in · confirmed by you" else "Login not confirmed", color = SheetMuted, fontSize = 12.sp, lineHeight = 16.sp)
                 }
                 Box {
-                    IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Account options", tint = Muted) }
+                    IconButton(onClick = { menu = true }, modifier = Modifier.size(44.dp)) { Icon(Icons.Filled.MoreVert, "Account options", tint = Muted) }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text("Edit account") }, leadingIcon = { Icon(Icons.Filled.Edit, null) }, onClick = { menu = false; onEdit() })
                         DropdownMenuItem(text = { Text("Delete account") }, leadingIcon = { Icon(Icons.Filled.DeleteOutline, null) }, onClick = { menu = false; onDelete() })
@@ -1442,20 +1610,34 @@ private fun SheetDragHandle() {
                 }
             }
             if (account.has_totp) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(code?.code?.chunked(3)?.joinToString(" ") ?: "··· ···", color = Ink,
-                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontSize = 32.sp, lineHeight = 38.sp,
-                        modifier = Modifier.weight(1f), maxLines = 1, softWrap = false)
-                    OutlinedButton(onClick = onCopyTotp, modifier = Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(16.dp)) {
-                        Icon(Icons.Filled.ContentCopy, null); Spacer(Modifier.width(6.dp)); Text("Copy code", maxLines = 1, softWrap = false)
-                    }
-                    Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(progress = { ((code?.seconds_left ?: 0L).toFloat() / account.totp_period.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f) },
-                            modifier = Modifier.fillMaxSize(), color = Ink, trackColor = Border, strokeWidth = 3.dp)
-                        Text("${code?.seconds_left ?: "—"}", color = Muted, fontSize = 11.sp, maxLines = 1)
+                Surface(color = Panel, shape = RoundedCornerShape(18.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+                    Row(Modifier.fillMaxWidth().padding(start = 14.dp, top = 8.dp, end = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text("AUTHENTICATION CODE", color = Muted, fontSize = 9.sp, lineHeight = 12.sp, letterSpacing = 1.2.sp,
+                                maxLines = 1, softWrap = false)
+                            Text(code?.code?.chunked(3)?.joinToString(" ") ?: "··· ···", color = Ink,
+                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontSize = 29.sp, lineHeight = 35.sp,
+                                maxLines = 1, softWrap = false)
+                        }
+                        Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(progress = { ((code?.seconds_left ?: 0L).toFloat() / account.totp_period.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxSize(), color = Ink, trackColor = Border, strokeWidth = 3.dp)
+                            Text("${code?.seconds_left ?: "—"}", color = Muted, fontSize = 10.sp, maxLines = 1)
+                        }
+                        IconButton(onClick = onCopyTotp, modifier = Modifier.size(44.dp)) {
+                            Icon(Icons.Filled.ContentCopy, "Copy code", tint = Ink)
+                        }
                     }
                 }
-            } else Text(if (account.account_type == "Steam") "Use Steam Guard in the Steam app." else "No authenticator key saved.", color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
+            } else Surface(color = Panel, shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(if (account.account_type == "Steam") Icons.Filled.SportsEsports else Icons.Filled.KeyOff, null, tint = Muted, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (account.account_type == "Steam") "Use Steam Guard in the Steam app." else "No authenticator key saved.", color = Muted,
+                        fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.weight(1f), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                }
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(onClick = onLogin, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(16.dp)) {
                     Icon(Icons.Filled.Login, null); Spacer(Modifier.width(6.dp)); Text("Login", maxLines = 1, softWrap = false)
@@ -1578,24 +1760,47 @@ private fun isValidTotpInput(raw: String): Boolean {
 
 @Composable
 private fun AuthScreen(accounts: List<AccountSummary>, onCode: (AccountSummary) -> Unit, onOpen: (String) -> Unit) {
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp, 3.dp, 18.dp, 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { SectionIntro("Authenticator", "Time-based codes are generated in the Rust core. Copy clears automatically after 30 seconds.") }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Surface(Modifier.fillMaxWidth(), color = Panel, shape = RoundedCornerShape(24.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("AUTHENTICATOR", color = Muted, fontSize = 10.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, letterSpacing = 1.8.sp)
+                    Text("Your codes", color = Ink, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp)
+                    Text("Generated locally. Copied codes clear after 30 seconds.", color = Muted, fontSize = 13.sp, lineHeight = 18.sp)
+                }
+            }
+        }
         val totpAccounts = accounts.filter { it.has_totp }
         if (totpAccounts.isEmpty()) item { EmptyCard("No authenticator keys", "Add a TOTP setup key to a supported account. Steam Guard stays external.") }
         items(totpAccounts, key = { it.id }) { account ->
             var code by remember(account.id) { mutableStateOf<TotpCode?>(null) }
             LaunchedEffect(account.id) { while (true) { code = runCatching { NativeVault.totp(account.id) }.getOrNull(); delay(1000) } }
-            Surface(color = SurfaceWhite, shape = RoundedCornerShape(22.dp)) {
-                Column(Modifier.fillMaxWidth().padding(18.dp)) {
+            Surface(color = SurfaceWhite, shape = RoundedCornerShape(22.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) { Text(account.account_type, color = Ink, fontWeight = FontWeight.Bold); Text(account.username, color = Muted, fontSize = 12.sp) }
-                        IconButton(onClick = { onOpen(account.account_type) }) { Icon(Icons.Filled.OpenInNew, null, tint = Muted) }
+                        Box(Modifier.size(44.dp).clip(CircleShape).background(Panel), contentAlignment = Alignment.Center) {
+                            Text(providerTemplate(account.account_type)?.mark ?: account.account_type.take(1), color = Ink, fontWeight = FontWeight.SemiBold)
+                        }
+                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                            Text(account.account_name.ifBlank { account.account_type }, color = Ink, fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold,
+                                maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            Text(account.account_type, color = Muted, fontSize = 12.sp, lineHeight = 16.sp,
+                                maxLines = 1, softWrap = false)
+                        }
+                        IconButton(onClick = { onOpen(account.account_type) }, modifier = Modifier.size(44.dp)) { Icon(Icons.Filled.OpenInNew, null, tint = Muted) }
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(code?.code?.chunked(3)?.joinToString(" ") ?: "··· ···", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = Blue, modifier = Modifier.weight(1f))
-                        IconButton(onClick = { onCode(account) }) { Icon(Icons.Filled.ContentCopy, "Copy code", tint = Blue) }
+                    Surface(color = Panel, shape = RoundedCornerShape(18.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+                        Column(Modifier.fillMaxWidth().padding(start = 14.dp, top = 12.dp, end = 8.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(code?.code?.chunked(3)?.joinToString(" ") ?: "··· ···", fontSize = 31.sp, lineHeight = 37.sp,
+                                    fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.weight(1f),
+                                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, maxLines = 1, softWrap = false)
+                                IconButton(onClick = { onCode(account) }, modifier = Modifier.size(44.dp)) { Icon(Icons.Filled.ContentCopy, "Copy code", tint = Ink) }
+                            }
+                            LinearProgressIndicator(progress = { (((code?.seconds_left ?: 0L).toFloat()) / account.totp_period.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth(), color = Ink, trackColor = Border)
+                        }
                     }
-                    LinearProgressIndicator(progress = { (code?.seconds_left ?: 0L) / 30f }, modifier = Modifier.fillMaxWidth(), color = Mint)
                 }
             }
         }
@@ -1616,16 +1821,32 @@ private fun DevicesScreen(onScan: ((String) -> Unit) -> Unit, onApprove: (String
                           onCreateQr: () -> DevicePairing.Request, devices: List<DevicePairing.Device>, onRevoke: (String) -> Unit, onExport: () -> Unit) {
     var request by remember { mutableStateOf<DevicePairing.Request?>(null) }
     var scanned by remember { mutableStateOf<String?>(null) }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp, 3.dp, 18.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { SectionIntro("Your devices", "Pair with a one-time QR, approve on an unlocked phone, then transfer only an encrypted vault backup.") }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Surface(Modifier.fillMaxWidth(), color = Panel, shape = RoundedCornerShape(24.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("CONNECTED DEVICES", color = Muted, fontSize = 10.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, letterSpacing = 1.8.sp)
+                    Text("Secure transfer", color = Ink, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp)
+                    Text("Approve a device, then transfer only an encrypted vault backup.", color = Muted, fontSize = 13.sp, lineHeight = 18.sp)
+                }
+            }
+        }
         item {
             Surface(color = Panel, shape = RoundedCornerShape(22.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
                 Column(Modifier.padding(18.dp)) {
-                    Text("Secure pairing", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                    Text("Pairing requests expire after five minutes. The QR does not contain account secrets.", color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 5.dp))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Device pairing", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, lineHeight = 24.sp)
+                            Text("Requests expire after five minutes", color = Muted, fontSize = 12.sp, lineHeight = 16.sp)
+                        }
+                        Surface(color = SurfaceWhite, shape = CircleShape, border = androidx.compose.foundation.BorderStroke(1.dp, Border), modifier = Modifier.size(44.dp)) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Icon(Icons.Filled.Security, null, tint = Ink, modifier = Modifier.size(20.dp)) }
+                        }
+                    }
+                    Text("The QR does not contain account secrets.", color = SheetMuted, fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 8.dp))
                     Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { onScan { scanned = it } }, shape = RoundedCornerShape(14.dp)) { Icon(Icons.Filled.QrCodeScanner, null); Text("Scan request") }
-                        OutlinedButton(onClick = { request = onCreateQr() }, shape = RoundedCornerShape(14.dp)) { Icon(Icons.Filled.QrCode2, null); Text("Pair this device") }
+                        Button(onClick = { onScan { scanned = it } }, modifier = Modifier.weight(1f).height(52.dp), shape = RoundedCornerShape(16.dp)) { Icon(Icons.Filled.QrCodeScanner, null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Scan", maxLines = 1, softWrap = false) }
+                        OutlinedButton(onClick = { request = onCreateQr() }, modifier = Modifier.weight(1f).height(52.dp), shape = RoundedCornerShape(16.dp)) { Icon(Icons.Filled.QrCode2, null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Pair device", maxLines = 1, softWrap = false, fontSize = 12.sp) }
                     }
                 }
             }
@@ -1635,10 +1856,10 @@ private fun DevicesScreen(onScan: ((String) -> Unit) -> Unit, onApprove: (String
             Surface(color = SurfaceWhite, shape = RoundedCornerShape(18.dp)) {
                 Column(Modifier.padding(16.dp)) {
                     Text("Pairing request scanned", color = Ink, fontWeight = FontWeight.Bold)
-                    Text("Approve only if you initiated this on the other device. You'll still need to share an encrypted backup file.", color = Muted, fontSize = 12.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { onApprove(scanned!!); scanned = null }) { Text("Approve") }
-                        TextButton(onClick = { scanned = null }) { Text("Reject") }
+                    Text("Approve only if you initiated this on the other device. You'll still need to share an encrypted backup file.", color = Muted, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 6.dp))
+                    Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { scanned = null }, modifier = Modifier.weight(1f).height(48.dp), shape = RoundedCornerShape(14.dp)) { Text("Reject", maxLines = 1, softWrap = false) }
+                        Button(onClick = { onApprove(scanned!!); scanned = null }, modifier = Modifier.weight(1f).height(48.dp), shape = RoundedCornerShape(14.dp)) { Text("Approve", maxLines = 1, softWrap = false) }
                     }
                 }
             }
@@ -1730,76 +1951,10 @@ private fun MoreScreen(store: FreeDataStore, claimedItems: List<Giveaway>, hapti
             }
         }
         item {
-            PreferenceSwitch(title = "App lock", subtitle = if (protectionEnabled) "System credential / biometric required" else "Optional · currently off", checked = protectionEnabled, onChange = onProtectionToggle)
-            if (!protectionEnabled && context.getSharedPreferences("claimone_app", Context.MODE_PRIVATE).getBoolean("protection_skipped", false)) {
-                Text("PROTECTION OFF", color = Muted, fontSize = 10.sp, letterSpacing = 1.5.sp, modifier = Modifier.padding(start = 4.dp))
+            Button(onClick = { onNavigate("Settings") }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(16.dp)) {
+                Icon(Icons.Filled.Settings, null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Settings", maxLines = 1, softWrap = false)
             }
         }
-        item { Text("Smart notifications · every 3 hours", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 16.sp) }
-        items(FreeDataStore.NOTIFICATION_TYPES) { type ->
-            PreferenceSwitch(title = notificationLabel(type), subtitle = notificationDescription(type), checked = enabledTypes[type] ?: true) { enabled ->
-                enabledTypes = enabledTypes + (type to enabled); scope.launch { store.setNotificationType(type, enabled) }
-            }
-        }
-        item { Text("Notify me about these platforms", color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.padding(top = 4.dp)) }
-        items(notificationPlatforms.toList()) { (name, isEnabled) ->
-            PreferenceSwitch(name.replaceFirstChar { it.uppercase() }, "Platform alert filter", isEnabled) { enabled ->
-                notificationPlatforms = notificationPlatforms + (name to enabled); scope.launch { store.setNotificationPlatform(name, enabled) }
-            }
-        }
-        item { Text("Wishlist", color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.padding(top = 4.dp)) }
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(newKeyword, { newKeyword = it }, modifier = Modifier.weight(1f), singleLine = true, label = { Text("Game or keyword") })
-                IconButton(onClick = { val word = newKeyword.trim(); if (word.isNotEmpty()) { scope.launch { store.addWishlist(word); wishlist = store.wishlist() }; newKeyword = "" } }) { Icon(Icons.Filled.Add, "Add wishlist keyword", tint = Blue) }
-            }
-        }
-        items(wishlist.toList()) { word -> AssistChip(onClick = { scope.launch { store.removeWishlist(word); wishlist = store.wishlist() } }, label = { Text("$word  ×") }) }
-        item { Text("More free sources", color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.padding(top = 4.dp)) }
-        item {
-            Surface(color = SurfaceWhite, shape = RoundedCornerShape(20.dp)) {
-                Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Cloud-prepared offers", color = Ink, fontWeight = FontWeight.Bold)
-                    Text("GamerPower and Epic Games Store are normalized in GitHub Actions. Additional public HTTPS RSS feeds (Fab assets, Play Store free apps, free courses/software) are configured in data/public_sources.json and included in the public cache. No login or vault data is sent to CI.", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
-                }
-            }
-        }
-        item { Text("Backup & recovery", color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.padding(top = 4.dp)) }
-        item {
-            Surface(color = SurfaceWhite, shape = RoundedCornerShape(20.dp)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Encrypted backup", color = Ink, fontWeight = FontWeight.Bold)
-                    Text("Each export uses a separate password you choose. It is not stored by Claim One; keep it separately. No plaintext cloud sync.", color = Muted, fontSize = 12.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { requestExportPassword = true }) { Text("Export") }
-                        OutlinedButton(onClick = { openBackup.launch(arrayOf("application/json", "text/*")) }) { Text("Import file") }
-                    }
-                    TextButton(onClick = {
-                        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-                        val random = java.security.SecureRandom()
-                        val code = (1..24).map { alphabet[random.nextInt(alphabet.length)] }.joinToString("")
-                        scope.launch {
-                            runCatching { withContext(Dispatchers.IO) { NativeVault.createRecoveryBackup(code) } }
-                                .onSuccess { backupText = it; recoveryCode = code; createBackup.launch("claimone-recovery-backup.json") }
-                                .onFailure { onMessage(it.message ?: "Unlock the vault before creating a recovery export") }
-                        }
-                    }) { Text("Create encrypted recovery export") }
-                }
-            }
-        }
-        item { Text("App", color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.padding(top = 4.dp)) }
-        item {
-            PreferenceSwitch("Bangla interface", "Switch app language between English and Bangla", language == "Bangla") { enabled ->
-                language = if (enabled) "Bangla" else "English"
-                onLanguageChanged(enabled)
-                context.getSharedPreferences("claimone_app", Context.MODE_PRIVATE).edit().putString("language", language).apply()
-                onMessage(if (enabled) "বাংলা ভাষা চালু হয়েছে" else "English is enabled")
-            }
-        }
-        item { PreferenceSwitch("Haptic feedback", "Gentle feedback on key actions", hapticsEnabled) { enabled ->
-            onHapticsChanged(enabled); scope.launch { store.setHapticsEnabled(enabled) }
-        } }
-        item { Text("Add the Claim One widget from your Android launcher's widget picker to see cached drops.", color = Muted, fontSize = 11.sp) }
         if (protectionEnabled) item { OutlinedButton(onClick = onLock, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Icon(Icons.Filled.Lock, null); Text("Lock vault now") } }
         item { Text("Quiet hours: 00:00–08:00 local time. Ending-soon alerts under 6 hours can break through.", color = Muted, fontSize = 11.sp) }
     }
@@ -1834,6 +1989,177 @@ private fun MoreScreen(store: FreeDataStore, claimedItems: List<Giveaway>, hapti
                                         onBackupImported()
                                         store.setLastBackup(Instant.now().toString())
                                         onMessage("Backup imported. App lock is off for the restored vault; you can enable it again in Profile.")
+                                    }
+                                    .onFailure {
+                                        onBackupImported()
+                                        onMessage("Backup imported, but app unlock could not be reset. Keep this session open and use the backup password if asked to unlock.")
+                                    }
+                            }
+                            .onFailure { onMessage(it.message ?: "Backup password is incorrect") }
+                    }
+                }
+            })
+    }
+    recoveryCode?.let { code ->
+        AlertDialog(onDismissRequest = { recoveryCode = null }, title = { Text("Save your recovery code") },
+            text = { Column { Text("This code unlocks the separate recovery export. Save it offline; Claim One cannot recover it.", color = Muted, fontSize = 13.sp); Spacer(Modifier.height(12.dp)); Text(code.chunked(4).joinToString(" "), color = Blue, fontWeight = FontWeight.Bold, fontSize = 20.sp) } },
+            confirmButton = { Button(onClick = { recoveryCode = null }) { Text("I saved it") } })
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SettingsScreen(store: FreeDataStore, hapticsEnabled: Boolean, protectionEnabled: Boolean, language: String,
+                           onHapticsChanged: (Boolean) -> Unit, onProtectionToggle: (Boolean) -> Unit,
+                           onLanguageChanged: (Boolean) -> Unit, onMessage: (String) -> Unit, onNavigate: (String) -> Unit,
+                           onBackupImported: () -> Unit, onExportPassword: () -> Unit, onLock: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var enabledTypes by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    var notificationPlatforms by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    var wishlist by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var newKeyword by remember { mutableStateOf("") }
+    var currentLanguage by remember { mutableStateOf(language) }
+    var backupText by remember { mutableStateOf<String?>(null) }
+    var requestExportPassword by remember { mutableStateOf(false) }
+    var pendingImport by remember { mutableStateOf<String?>(null) }
+    var recoveryCode by remember { mutableStateOf<String?>(null) }
+    val createBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null && backupText != null) runCatching { context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(backupText!!) } }
+            .onSuccess { scope.launch { store.setLastBackup(Instant.now().toString()) }; onMessage("Encrypted backup exported") }
+            .onFailure { onMessage("Backup export failed: ${it.message}") }
+    }
+    val openBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            runCatching { context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: error("Could not read backup") }
+                .onSuccess { raw -> pendingImport = raw }
+                .onFailure { onMessage("Backup import failed: ${it.message}") }
+        }
+    }
+    LaunchedEffect(Unit) {
+        wishlist = store.wishlist()
+        enabledTypes = FreeDataStore.NOTIFICATION_TYPES.associateWith { store.notificationTypeEnabled(it) }
+        notificationPlatforms = FreeDataStore.ALERT_PLATFORMS.associateWith { store.notificationPlatformEnabled(it) }
+        currentLanguage = context.getSharedPreferences("claimone_app", Context.MODE_PRIVATE).getString("language", "English") ?: "English"
+    }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item { SectionIntro("Settings", "Manage your vault, notifications, and app preferences.") }
+        item {
+            Surface(color = Panel, shape = RoundedCornerShape(20.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(44.dp).clip(CircleShape).background(Panel), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.Settings, null, tint = Ink, modifier = Modifier.size(22.dp))
+                        }
+                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                            Text("App lock", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 22.sp)
+                            Text(if (protectionEnabled) "System credential / biometric required" else "Optional · currently off", color = Muted, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        }
+                        Switch(checked = protectionEnabled, onChange = onProtectionToggle)
+                    }
+                    if (!protectionEnabled && context.getSharedPreferences("claimone_app", Context.MODE_PRIVATE).getBoolean("protection_skipped", false)) {
+                        Text("PROTECTION OFF", color = Muted, fontSize = 10.sp, letterSpacing = 1.5.sp, modifier = Modifier.padding(start = 56.dp))
+                    }
+                }
+            }
+        }
+        item { Text("Smart notifications", color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.padding(top = 8.dp)) }
+        Text("Every 3 hours · pulse when a high-value drop appears.", color = Muted, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(bottom = 8.dp))
+        items(FreeDataStore.NOTIFICATION_TYPES) { type ->
+            PreferenceSwitch(title = notificationLabel(type), subtitle = notificationDescription(type), checked = enabledTypes[type] ?: true) { enabled ->
+                enabledTypes = enabledTypes + (type to enabled); scope.launch { store.setNotificationType(type, enabled) }
+            }
+        }
+        item { Text("Platform alert filters", color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.padding(top = 16.dp)) }
+        items(notificationPlatforms.toList()) { (name, isEnabled) ->
+            PreferenceSwitch(name.replaceFirstChar { it.uppercase() }, "Get alerts for $name drops", isEnabled) { enabled ->
+                notificationPlatforms = notificationPlatforms + (name to enabled); scope.launch { store.setNotificationPlatform(name, enabled) }
+            }
+        }
+        item { Text("Wishlist", color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.padding(top = 16.dp)) }
+        Text("Get notified when your saved keywords match a free drop.", color = Muted, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(bottom = 8.dp))
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(newKeyword, { newKeyword = it }, modifier = Modifier.weight(1f), singleLine = true, label = { Text("Game or keyword") })
+                IconButton(onClick = { val word = newKeyword.trim(); if (word.isNotEmpty()) { scope.launch { store.addWishlist(word); wishlist = store.wishlist() }; newKeyword = "" } }) { Icon(Icons.Filled.Add, "Add wishlist keyword", tint = Blue) }
+            }
+        }
+        items(wishlist.toList()) { word -> AssistChip(onClick = { scope.launch { store.removeWishlist(word); wishlist = store.wishlist() } }, label = { Text("$word  ×") }) }
+        item { Text("Backup & recovery", color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.padding(top = 16.dp)) }
+        Text("Encrypted vault backups stay on your device. No plaintext cloud sync.", color = Muted, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(bottom = 8.dp))
+        item {
+            Surface(color = SurfaceWhite, shape = RoundedCornerShape(20.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Encrypted backup", color = Ink, fontWeight = FontWeight.Bold)
+                    Text("Each export uses a separate password you choose. It is not stored by Claim One; keep it separately.", color = Muted, fontSize = 12.sp, lineHeight = 16.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = onExportPassword, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(16.dp)) { Text("Export", maxLines = 1, softWrap = false) }
+                        OutlinedButton(onClick = { openBackup.launch(arrayOf("application/json", "text/*")) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(16.dp)) { Text("Import file", maxLines = 1, softWrap = false) }
+                    }
+                    TextButton(onClick = {
+                        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+                        val random = java.security.SecureRandom()
+                        val code = (1..24).map { alphabet[random.nextInt(alphabet.length)] }.joinToString("")
+                        scope.launch {
+                            runCatching { withContext(Dispatchers.IO) { NativeVault.createRecoveryBackup(code) } }
+                                .onSuccess { backupText = it; recoveryCode = code; createBackup.launch("claimone-recovery-backup.json") }
+                                .onFailure { onMessage(it.message ?: "Unlock the vault before creating a recovery export") }
+                        }
+                    }, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)) { Text("Create encrypted recovery export") }
+                }
+            }
+        }
+        item { Text("App", color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.padding(top = 16.dp)) }
+        item {
+            PreferenceSwitch("Bangla interface", "Switch app language between English and Bangla", currentLanguage == "Bangla") { enabled ->
+                currentLanguage = if (enabled) "Bangla" else "English"
+                onLanguageChanged(enabled)
+                context.getSharedPreferences("claimone_app", Context.MODE_PRIVATE).edit().putString("language", currentLanguage).apply()
+                onMessage(if (enabled) "বাংলা ভাষা চালু হয়েছে" else "English is enabled")
+            }
+        }
+        item { PreferenceSwitch("Haptic feedback", "Gentle feedback on key actions", hapticsEnabled) { enabled ->
+            onHapticsChanged(enabled); scope.launch { store.setHapticsEnabled(enabled) }
+        } }
+        item { Text("Add the Claim One widget from your Android launcher's widget picker to see cached drops.", color = Muted, fontSize = 11.sp) }
+        item {
+            Button(onClick = onLock, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(16.dp)) {
+                Icon(Icons.Filled.Lock, null, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Lock vault now", maxLines = 1, softWrap = false)
+            }
+        }
+    }
+    if (requestExportPassword) {
+        PasswordDialog("Set export password", "Choose at least 12 characters. You will need this password to import the backup; it is not saved in the app.",
+            fieldLabel = "Export password", minLength = 12,
+            onDismiss = { requestExportPassword = false }, onConfirm = { password ->
+                requestExportPassword = false
+                scope.launch {
+                    runCatching { withContext(Dispatchers.IO) { NativeVault.exportEncryptedBackup(password) } }
+                        .onSuccess { backupText = it; createBackup.launch("claimone-backup.json") }
+                        .onFailure { onMessage(it.message ?: "Could not export encrypted backup") }
+                }
+            })
+    }
+    if (pendingImport != null) {
+        PasswordDialog("Unlock backup", "Enter the export or recovery password used when this encrypted backup was created.",
+            fieldLabel = "Backup password", minLength = 1,
+            onDismiss = { pendingImport = null }, onConfirm = { password ->
+                val backup = pendingImport
+                if (backup != null) {
+                    pendingImport = null
+                    scope.launch {
+                        runCatching { withContext(Dispatchers.IO) { NativeVault.importEncryptedBackup(backup, password) } }
+                            .onSuccess {
+                                val deviceKey = UUID.randomUUID().toString() + UUID.randomUUID().toString()
+                                runCatching { withContext(Dispatchers.IO) { NativeVault.setUnlockPassword(deviceKey) } }
+                                    .onSuccess {
+                                        context.getSharedPreferences("claimone_app", Context.MODE_PRIVATE).edit()
+                                            .putString("device_vault_key", deviceKey).putBoolean("vault_lock_enabled", false)
+                                            .putBoolean("protection_prompt_seen", true).apply()
+                                        if (protectionEnabled) BiometricVault.disable(context)
+                                        onBackupImported()
+                                        store.setLastBackup(Instant.now().toString())
+                                        onMessage("Backup imported. App lock is off for the restored vault; you can enable it again in Settings.")
                                     }
                                     .onFailure {
                                         onBackupImported()

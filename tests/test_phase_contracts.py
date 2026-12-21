@@ -26,6 +26,29 @@ class PhaseContracts(unittest.TestCase):
         self.assertIn("XChaCha20Poly1305", core)
         self.assertIn("nativeTotp", core)
 
+    def test_equal_width_four_tab_navigation_and_login_anywhere(self):
+        ui = read("app/src/main/java/com/claimone/app/MainActivity.kt")
+        providers = read("app/src/main/java/com/claimone/app/data/ProviderTemplates.kt")
+        nav = ui[ui.index("private fun FloatingPillNav"):ui.index("private fun HomeScreen")]
+        for tab in ("Free", "Accounts", "Auth", "Devices"):
+            self.assertIn(f'"{tab}"', nav)
+        self.assertIn("height(72.dp)", nav)
+        self.assertIn("Modifier.weight(1f)", nav)
+        self.assertIn("Login Anywhere", ui)
+        for service in ("Spotify", "Discord", "Google", "Custom"):
+            self.assertIn(f'"{service}"', providers)
+
+    def test_optional_vault_and_separately_passworded_export(self):
+        ui = read("app/src/main/java/com/claimone/app/MainActivity.kt")
+        native = read("app/src/main/java/com/claimone/app/security/NativeVault.kt")
+        core = read("rust-core/src/lib.rs")
+        self.assertIn('getBoolean("vault_lock_enabled", false)', ui)
+        self.assertIn("Skip for now", ui)
+        self.assertIn("requestExportPassword = true", ui)
+        self.assertIn("exportEncryptedBackup(password)", ui)
+        self.assertIn("Export password must contain at least 12 characters", core)
+        self.assertIn("nativeExportBackup(password)", native)
+
     def test_smart_notifications_are_scheduled_and_scored(self):
         worker = read("app/src/main/java/com/claimone/app/notifications/SmartDropWorker.kt")
         core = read("rust-core/src/lib.rs")

@@ -38,13 +38,23 @@ The Android app loads the published JSON first and falls back to GamerPower when
 
 Pages cache: <https://xtrinmo.github.io/claim-one/giveaways.json>
 
+## Product direction
+
+Claim One is being shaped into an all-in-one gamer hub: **play more, miss nothing, keep accounts safe, and use one app**. The intended scope includes Steam, Epic, GOG, Xbox, PlayStation, Ubisoft, EA, Prime Gaming, Spotify, and Discord; a unified library and wishlist; free games and deals; an authenticator; and, later, friends and gaming stats. Home and Library are entry points in the current UI, while full official platform connections and social data remain roadmap work.
+
 ## Accounts and claim safety
 
-The account directory puts Steam, Epic, Google, Facebook, Microsoft, Discord, and GitHub first. Provider sign-in opens the provider's official page in a system Custom Tab; after returning, you enter the account label, notes, TOTP QR/key, and whether you consider that account logged in. That status is your confirmation, not session inspection. Custom Tabs use the chosen browser's session and do not provide per-account browser-profile isolation; verify the selected store account before claiming. Claim One never receives provider passwords or browser cookies.
+The account directory supports Steam, Epic, GOG, Xbox, PlayStation, Ubisoft, EA, Prime Gaming, Spotify, Discord, Google, and Custom. Account entries can hold a username/email, optional password, TOTP setup key (except Steam Guard), notes, and the user's own login-status confirmation. Provider sign-in always opens an official provider page. The current Login Anywhere helper can make a QR containing only that public sign-in URL and lets the user copy a provider-issued device code manually; it does not create login tokens, validate codes, or sign in. Claim One does not automate sign-in, read browser cookies, inspect provider pages, or assert that login succeeded. Custom Tabs use the selected browser profile, not separate per-account profiles; verify the provider account shown before continuing.
 
-Claiming is user-initiated. Claim One opens a direct store URL when available, shows a waiting state, and asks you to confirm the result after returning. It does **not** click “Place Order,” read store DOM/cookies, bypass CAPTCHA, or mark success by guessing. Stop if the store shows a non-zero price, sign-in expires, CAPTCHA appears, or the offer is unavailable. This keeps the final checkout decision visible to you.
+A claim requires a linked matching account. If the user has not marked that account as signed in, the app offers the official sign-in handoff first. Claiming is still user-initiated: Claim One opens a direct store URL when available and asks the user to confirm the result after returning. It does **not** submit checkout, read store DOM/cookies, bypass CAPTCHA, or mark success by guessing. Stop if the store shows a non-zero price, sign-in expires, CAPTCHA appears, or the offer is unavailable.
 
-Rust uses Argon2id and XChaCha20-Poly1305 for the on-device vault, and generates TOTP locally. Steam Guard stays in Steam. There is no plaintext cloud sync.
+Rust uses Argon2id and XChaCha20-Poly1305 for the local encrypted vault and generates TOTP locally. First launch does not require an app password; optional device authentication can be enabled when adding the first account or later in Profile. Steam Guard remains in Steam. No plaintext cloud sync is provided.
+
+Encrypted backup export requires a separate password of at least 12 characters. The password is not stored by the app. During import, Claim One verifies that password and then creates a fresh random local vault key; app lock is turned off for the restored vault so you can enable it again on this device. Recovery exports use their own generated recovery code. Keep backups and their passwords offline and separate.
+
+## Roadmap overview
+
+The phased implementation order is in [ROADMAP.md](ROADMAP.md): Steam connection/library, Epic free-claim support, a unified library and deals, Auth Inbox/Login Anywhere, then Spotify/Discord and the social/statistics layer. The roadmap distinguishes implemented behavior from integrations that still need official provider APIs and user testing.
 
 ## UI and assets
 

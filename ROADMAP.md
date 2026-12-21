@@ -1,36 +1,71 @@
-# Claim One release checklist
+# Claim One roadmap
 
-## Phase 1 — Accounts and authenticator
+Product promise: **play more, miss nothing, keep accounts safe, one app**. The target gamer hub brings together official platform connections, a unified library and wishlist, free games and deals, authentication tools, and eventually social/statistics features. Integrations must use provider-supported sign-in and APIs; the app must not inspect cookies or automate sensitive provider actions.
 
-- Compose provider directory with Steam, Epic, Google, Facebook, Microsoft, Discord, and GitHub first; searchable list covers the other configured providers.
-- Provider taps launch official sign-in in a system Custom Tab. On return, users save a label, notes, TOTP QR/key, recovery codes, and their own Logged in / Not yet status. Passwords and browser cookies are never read.
-- Multiple accounts per provider are supported. Account cards show status, live TOTP/timer/copy, open account, claim with the selected account, edit, and delete. Steam Guard stays in Steam.
-- **Session limit:** Android Custom Tabs use the chosen browser profile, not separate per-account profiles. The user must verify the account displayed by the store before continuing.
+## Current foundation — local accounts, offers, and safe handoffs
 
-## Phase 2 — Public offers and claims
+- [x] Four-tab navigation: Free, Accounts, Auth, Devices. Home, Library, and Profile remain reachable from the hub.
+- [x] Public offer feed/cache, search and filters, artwork, coupon copying, direct provider/store handoffs, and manual claim-result confirmation.
+- [x] Local encrypted vault using Argon2id and XChaCha20-Poly1305; optional account password fields; local TOTP generation; QR/setup-key entry; Steam Guard remains in Steam.
+- [x] Provider directory: Steam, Epic, GOG, Xbox, PlayStation, Ubisoft, EA, Prime Gaming, Spotify, Discord, Google, and Custom. Authentication opens official provider pages in a system Custom Tab.
+- [x] Login status is an explicit user confirmation, not browser/session detection. A claim requires a linked matching account, and the user is asked to sign in first when that account is not marked as signed in.
+- [x] Optional device authentication; protection is off by default. First-account setup offers protection with a dismissible “Skip for now” path.
+- [x] Password-protected encrypted exports and separate recovery exports. No plaintext cloud sync.
+- [x] Manual result confirmation only: no checkout submission, CAPTCHA bypass, page/DOM access, cookie access, or inferred ownership.
 
-- CI source adapters cover GamerPower, Epic official active free promotions, CheapShark zero-cost and 90%+ deals, FreeToGame, and configured public HTTPS RSS.
-- The cache removes known-expired items, retains cover/description/instructions/worth/source/type/expiry/code, resolves public redirects to official store URLs where possible, and merges duplicates by normalized title+platform. Source counts and post-dedupe total appear in the workflow log.
-- UI provides Ending soon, Free games, DLC, Loot, Coupons, Deals, Free to play, platform/search/sort filters, image covers, offer detail, public coupon copy, and direct claim links when available.
-- Aggregator/middleman destinations are not used for claims. If a direct store page cannot be verified/resolved, the offer stays informational instead of guessing.
-- **Claim safety:** The app opens the official store page after a user tap and then asks for manual confirmation. It does not automate “Place Order,” inspect the store page/cookies, bypass CAPTCHA, or infer ownership. Store-owned/in-library states are not read by the app.
+## Phase 1 — Steam connection and library
 
-## Phase 3 — OLED visual quality
+- [ ] Add Steam through its official supported sign-in/authorization flow, with clear consent and a visible disconnect action.
+- [ ] Import the user's public/authorized owned-game library and profile summary; show data source and last refresh time.
+- [ ] Keep library access read-only. Do not collect browser cookies or scrape Steam pages.
+- [ ] Test account switching, revoked authorization, private libraries, and offline/cache behavior.
 
-- Forced OLED black system/app surfaces, white/gray text and controls, monochrome forms, dialogs, nav, cards, and widget. Cover artwork keeps its original color.
-- Supplied Claim One C1/check logo is used for adaptive/round and monochrome launchers, splash, notifications, widget, README, and a social-preview image. GitHub may require a manual repository-settings action to apply the preview.
-- Typography disables platform font padding, uses larger line-height values, and avoids fixed text-height clipping. Pull-to-refresh, retryable empty states, skeletons, offline cache, and debug image-failure logs are included.
+## Phase 2 — Epic free-claim support
 
-## Phase 4 — Build and distribution
+- [ ] Evaluate Epic's official authorization and promotion/entitlement interfaces before implementation; document scopes and limitations.
+- [ ] Connect an Epic account only through its official flow and let the user confirm the account and each claim.
+- [ ] Keep checkout and CAPTCHA interaction on Epic's official page. Do not claim ownership based on a guessed result.
+- [ ] Retain public offer discovery when no suitable official account API is available.
 
-- Package/application ID: `com.claimone.app`. This is a separate Android app from the earlier package. Previous private data is left in the old installation; encrypted backup import supports the previous vault AAD and re-encrypts after import.
-- GitHub Actions runs Rust and Python tests, builds the native library for only arm64 and armv7, and assembles ABI-split APKs. Release assets are named `claim-one-arm64-v8a.apk` and `claim-one-armeabi-v7a.apk`.
-- These builds are debug-signed testing APKs, not Play Store release signatures.
+## Phase 3 — Unified library, wishlist, and deals
 
-## Remaining limits / evidence
+- [ ] Combine authorized Steam and Epic data first, then add other platforms only where official access exists.
+- [ ] Deduplicate titles while preserving per-store ownership and source timestamps.
+- [ ] Add cross-store price/deal context, wishlist matching, and “already owned” hints without making purchase decisions.
+- [ ] Add library filters, search, collection status, and a user-controlled refresh/cache policy.
 
-- RSS source URL entries are intentionally blank pending stable public feeds; RSS is configurable but currently contributes no records.
-- CheapShark redirects can be blocked; those records are not given guessed aggregator claim URLs. CheapShark Steam app IDs can map to direct Steam store URLs.
-- Full claim-result verification inside a store library is unavailable without page access/automation and is intentionally not claimed as implemented.
-- Screenshot proof is expected from the emulator screenshot workflow; do not report screenshots as captured unless the run uploads them.
-- CI/build status and source counts are recorded after the GitHub workflow completes.
+## Phase 4 — Auth Inbox and Login Anywhere
+
+- [x] Keep local TOTP codes, copy actions, and setup guides in the Auth tab.
+- [x] Add a Login Anywhere starter sheet that generates a QR for a public official sign-in URL, supports manual device-code copy, and links to My Codes. It does not contain or validate authentication tokens.
+- [ ] Build the Auth Inbox layer with optional, clearly scoped notification/SMS permissions for OTP suggestions and user-controlled disable/clear actions.
+- [ ] Complete provider-supported QR/device-code flows only where official provider support exists. Keep the provider's page/app in control; do not invent, proxy, or intercept provider login tokens.
+- [ ] Never send OTPs to a server, automatically paste a code into a provider page, or approve a login without the user's explicit action.
+- [ ] Separate device pairing (encrypted-backup transfer approval) from provider account login so their QR codes cannot be confused.
+- [ ] Add clear permission explanations, revocation instructions, and tests for unrelated messages/notifications and sensitive-data cleanup.
+
+## Phase 5 — Spotify and Discord
+
+- [ ] Add official Spotify and Discord account connections only after reviewing their current OAuth scopes, policies, and platform/API limits.
+- [ ] Show the minimum useful account status and integration controls; do not collect private messages, tokens, or unrelated profile data.
+- [ ] Provide disconnect and local-data deletion controls and test scope revocation.
+
+## Phase 6 — Friends, stats, and polish
+
+- [ ] Add friends/activity only through provider-authorized APIs and explicit opt-in.
+- [ ] Add a private, transparent gamer-stats view with source labels, refresh timestamps, and controls to hide or delete data.
+- [ ] Validate account, accessibility, localization, and small-screen layouts across supported devices.
+
+## Safety and verification gates
+
+- Provider authentication remains on official provider pages/apps. Custom Tabs share the selected browser profile, so users must check which account is active.
+- Never inspect cookies, page DOM, or hidden browser state; do not bypass CAPTCHA or automate checkout/claim confirmation.
+- Keep passwords, TOTP seeds, backup codes, and recovery material local and encrypted. Never add plaintext cloud sync.
+- Do not claim a provider connection, library sync, Auth Inbox listener, Login Anywhere flow, or screenshot proof until it is implemented and tested.
+- Before a release, run `python3 -m unittest discover -s tests -v`, Rust tests and Android builds in an equipped environment, then validate on a device/emulator. Current Android/Rust build and screenshot checks are still pending in this workspace because the required toolchain/device is unavailable.
+
+## Distribution baseline
+
+- Package ID: `com.claimone.app`.
+- Current published baseline: `v0.1.0-beta.2` (debug-signed testing APKs).
+- CI outputs ABI-specific arm64-v8a and armeabi-v7a APKs only. Do not publish new APKs until build, install, and runtime checks pass.

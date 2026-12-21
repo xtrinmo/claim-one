@@ -1,8 +1,10 @@
 package com.claimone.app.security
 
 import android.content.Context
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
@@ -39,9 +41,14 @@ object BiometricVault {
                 }
                 override fun onAuthenticationError(code: Int, message: CharSequence) { onDone(Result.failure(IllegalStateException(message.toString()))) }
             })
-            prompt.authenticate(BiometricPrompt.PromptInfo.Builder().setTitle("Enable biometric unlock")
-                .setSubtitle("Secure this device's vault access")
-                .setNegativeButtonText("Cancel").build(), BiometricPrompt.CryptoObject(cipher))
+            val promptInfo = BiometricPrompt.PromptInfo.Builder().setTitle("Enable account protection")
+                .setSubtitle(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) "Require this device's PIN or strong biometric to unlock the vault" else "Require a strong biometric to unlock the vault")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                promptInfo.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+            } else {
+                promptInfo.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG).setNegativeButtonText("Cancel")
+            }
+            prompt.authenticate(promptInfo.build(), BiometricPrompt.CryptoObject(cipher))
         } catch (error: Exception) { onDone(Result.failure(error)) }
     }
 
@@ -49,7 +56,7 @@ object BiometricVault {
         val preferences = activity.getSharedPreferences(STORE, Context.MODE_PRIVATE)
         val encoded = preferences.getString("ciphertext", null)
         val iv = preferences.getString("iv", null)
-        if (encoded == null || iv == null) { onError("Biometric unlock has not been enabled"); return }
+        if (encoded == null || iv == null) { onError("Device protection has not been enabled"); return }
         try {
             val key = getOrCreateKey()
             val cipher = Cipher.getInstance(CIPHER).apply {
@@ -66,11 +73,15 @@ object BiometricVault {
                 }
                 override fun onAuthenticationError(code: Int, message: CharSequence) { onError(message.toString()) }
             })
-            prompt.authenticate(BiometricPrompt.PromptInfo.Builder()
+            val promptInfo = BiometricPrompt.PromptInfo.Builder()
                 .setTitle("Unlock Claim One")
-                .setSubtitle("Use biometrics to unlock your encrypted vault")
-                .setNegativeButtonText("Cancel")
-                .build(), BiometricPrompt.CryptoObject(cipher))
+                .setSubtitle("Use this device's PIN or biometric to unlock your encrypted vault")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                promptInfo.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+            } else {
+                promptInfo.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG).setNegativeButtonText("Cancel")
+            }
+            prompt.authenticate(promptInfo.build(), BiometricPrompt.CryptoObject(cipher))
         } catch (error: Exception) { onError(error.message ?: "Biometric unlock is unavailable") }
     }
 
@@ -82,13 +93,16 @@ object BiometricVault {
     private fun getOrCreateKey(): SecretKey {
         val keyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
         (keyStore.getKey(ALIAS, null) as? SecretKey)?.let { return it }
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE).apply {
-            init(KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setUserAuthenticationRequired(true)
-                .setInvalidatedByBiometricEnrollment(true)
-                .build())
-        }.generateKey()
+        val builder = KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setUserAuthenticationRequired(true)
+            .setInvalidatedByBiometricEnrollment(true)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            builder.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL)
+        } else {
+            builder.setUserAuthenticationValidityDurationSeconds(-1)
+        }
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE).apply { init(builder.build()) }.generateKey()
     }
 }
