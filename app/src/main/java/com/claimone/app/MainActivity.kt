@@ -165,6 +165,33 @@ class MainActivity : FragmentActivity() {
 
 private object PairingScanRelay { var onScanned: ((String) -> Unit)? = null }
 
+private object AnimationPreferences {
+    var master by androidx.compose.runtime.mutableStateOf(true)
+    var springPress by androidx.compose.runtime.mutableStateOf(true)
+    var sheetSpringSwipe by androidx.compose.runtime.mutableStateOf(true)
+    var toastStyle by androidx.compose.runtime.mutableStateOf("dynamic")
+    var pullElastic by androidx.compose.runtime.mutableStateOf(true)
+    var shimmer by androidx.compose.runtime.mutableStateOf(true)
+    var speed by androidx.compose.runtime.mutableStateOf("normal")
+    fun enabled(flag: Boolean) = master && flag
+    fun load(context: Context) {
+        val p = context.getSharedPreferences("claimone_app", Context.MODE_PRIVATE)
+        master = p.getBoolean("anim_master", true)
+        springPress = p.getBoolean("anim_spring_press", true)
+        sheetSpringSwipe = p.getBoolean("anim_sheet_spring_swipe", true)
+        toastStyle = p.getString("anim_toast_style", "dynamic") ?: "dynamic"
+        pullElastic = p.getBoolean("anim_pull_elastic", true)
+        shimmer = p.getBoolean("anim_shimmer", true)
+        speed = p.getString("anim_speed", "normal") ?: "normal"
+    }
+    fun save(context: Context, key: String, value: Any) {
+        val e = context.getSharedPreferences("claimone_app", Context.MODE_PRIVATE).edit()
+        when (value) { is Boolean -> e.putBoolean(key, value); is String -> e.putString(key, value) }
+        e.apply()
+    }
+}
+private val animationSpeed: String get() = AnimationPreferences.speed
+
 private fun reducedMotionEnabled(context: Context): Boolean {
     val scale = runCatching {
         Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
@@ -191,7 +218,7 @@ private fun springSpec(stiffness: Float, dampingRatio: Float): androidx.compose.
 private fun Modifier.springPress(enabled: Boolean = true, reducedMotion: Boolean = false, onTap: () -> Unit): Modifier {
     val scale = remember { Animatable(1f) }
     val scope = rememberCoroutineScope()
-    return if (!enabled) this else if (reducedMotion) this.clickable(onClick = onTap)
+    return if (!enabled || !AnimationPreferences.enabled(AnimationPreferences.springPress)) this.clickable(onClick = onTap) else if (reducedMotion) this.clickable(onClick = onTap)
     else this
         .pointerInput(onTap) {
             detectTapGestures(
@@ -209,10 +236,15 @@ private fun Modifier.springPress(enabled: Boolean = true, reducedMotion: Boolean
 
 @Composable
 private fun iOSTopToast(text: String?, onDismiss: () -> Unit) {
+    if (!AnimationPreferences.master || AnimationPreferences.toastStyle == "off") return
+    if (AnimationPreferences.toastStyle == "simple") {
+        if (text != null) Surface(color = Color(0xFF202020), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clickable(onClick = onDismiss)) { Text(text, color = Ink, modifier = Modifier.padding(14.dp), maxLines = 2) }
+        return
+    }
     AnimatedVisibility(
         visible = text != null,
-        enter = fadeIn(tween(180)) + slideInVertically(animationSpec = spring(stiffness = 520f, dampingRatio = 0.78f), initialOffsetY = { -it }),
-        exit = fadeOut(tween(140)) + slideOutVertically(animationSpec = spring(stiffness = 620f, dampingRatio = 0.82f), targetOffsetY = { -it }),
+        enter = fadeIn(tween(180)) + slideInVertically(animationSpec = springSpec(520f, 0.78f), initialOffsetY = { -it }),
+        exit = fadeOut(tween(140)) + slideOutVertically(animationSpec = springSpec(620f, 0.82f), targetOffsetY = { -it }),
     ) {
         Box(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp), contentAlignment = Alignment.TopCenter) {
             Surface(color = Color(0xFF202020), shape = RoundedCornerShape(18.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF3A3A3A)),
@@ -315,6 +347,7 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int) {
                     .onFailure { message = it.message ?: "Could not unlock the local vault" }
             }
         }
+        AnimationPreferences.load(context)
         isBangla = preferences.getString("language", "English") == "Bangla"
         hapticsEnabled = store.hapticsEnabled()
         refresh()
@@ -459,10 +492,11 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int) {
                         val tabs = listOf("Free", "Accounts", "Auth", "Devices")
                         val from = tabs.indexOf(initialState).coerceAtLeast(0)
                         val to = tabs.indexOf(targetState).coerceAtLeast(0)
-                        if (to >= from) (slideInHorizontally(tween(280)) { it } + fadeIn(tween(220))) togetherWith
-                            (slideOutHorizontally(tween(220)) { -it / 3 } + fadeOut(tween(160)))
-                        else (slideInHorizontally(tween(280)) { -it } + fadeIn(tween(220))) togetherWith
-                            (slideOutHorizontally(tween(220)) { it / 3 } + fadeOut(tween(160)))
+                        if (!AnimationPreferences.master) EnterTransition.None togetherWith ExitTransition.None
+                        else if (to >= from) (slideInHorizontally(tween((280 * animationDurationScale()).toInt())) { it } + fadeIn(tween((220 * animationDurationScale()).toInt()))) togetherWith
+                            (slideOutHorizontally(tween((220 * animationDurationScale()).toInt())) { -it / 3 } + fadeOut(tween((160 * animationDurationScale()).toInt())))
+                        else (slideInHorizontally(tween((280 * animationDurationScale()).toInt())) { -it } + fadeIn(tween((220 * animationDurationScale()).toInt()))) togetherWith
+                            (slideOutHorizontally(tween((220 * animationDurationScale()).toInt())) { it / 3 } + fadeOut(tween((160 * animationDurationScale()).toInt())))
                     }) { target ->
                     when (target) {
                         "Home" -> HomeScreen(items = items, accounts = accounts, claimedCount = claimed.size, onNavigate = { page = it }, onOffer = { selectedDetail = it })
@@ -831,7 +865,7 @@ private fun FloatingPillNav(current: String, bangla: Boolean, onSelect: (String)
                     val label = labels[name] ?: name
                     val selectedScale by animateFloatAsState(
                         targetValue = if (selected) 1f else 0.92f,
-                        animationSpec = spring(stiffness = 520f, dampingRatio = 0.72f),
+                        animationSpec = if (AnimationPreferences.master) springSpec(520f, 0.72f) else snap(),
                         label = "nav-selected-scale-$name",
                     )
                     Box(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 2.dp)
@@ -1044,13 +1078,14 @@ private fun FreeScreen(
 }
 
 @Composable private fun SkeletonCard() {
+    if (!AnimationPreferences.enabled(AnimationPreferences.shimmer)) { SkeletonCardStatic(); return }
     val shimmer by remember {
         animateFloatAsState(
             initialValue = -1f, targetValue = 2f,
-            animationSpec = infiniteRepeatable(
-                animation = androidx.compose.animation.core.tween(1400),
+            animationSpec = if (AnimationPreferences.enabled(AnimationPreferences.shimmer)) infiniteRepeatable(
+                animation = androidx.compose.animation.core.tween((1400 * animationDurationScale()).toInt()),
                 repeatMode = repeatMode.Restart
-            ),
+            ) else snap(),
             label = "skeleton-shimmer"
         )
     }
@@ -1303,10 +1338,10 @@ private fun shareOffer(context: Context, item: Giveaway) {
     val float by remember {
         animateFloatAsState(
             initialValue = 0f, targetValue = 6f,
-            animationSpec = infiniteRepeatable(
-                animation = androidx.compose.animation.core.tween(1600, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+            animationSpec = if (AnimationPreferences.master) infiniteRepeatable(
+                animation = androidx.compose.animation.core.tween((1600 * animationDurationScale()).toInt(), easing = androidx.compose.animation.core.FastOutSlowInEasing),
                 repeatMode = repeatMode.Reverse
-            ),
+            ) else snap(),
             label = "empty-float"
         )
     }
@@ -2171,6 +2206,32 @@ private fun SettingsScreen(store: FreeDataStore, hapticsEnabled: Boolean, protec
                 }
             }
         }
+        item { Text("Animation", color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.padding(top = 16.dp)) }
+        item { PreferenceSwitch("Micro-animations", "Master switch for animated interface effects", AnimationPreferences.master) { v -> AnimationPreferences.master = v; AnimationPreferences.save(context, "anim_master", v) } }
+        item { PreferenceSwitch("Spring press effect", "Soft scale response when pressing cards", AnimationPreferences.springPress) { v -> AnimationPreferences.springPress = v; AnimationPreferences.save(context, "anim_spring_press", v) } }
+        item { PreferenceSwitch("Sheet spring + swipe to dismiss", "Allow sheet drag gestures and spring-style motion", AnimationPreferences.sheetSpringSwipe) { v -> AnimationPreferences.sheetSpringSwipe = v; AnimationPreferences.save(context, "anim_sheet_spring_swipe", v) } }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Top toast style", color = Ink, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("dynamic" to "Dynamic Island", "simple" to "Simple", "off" to "Off").forEach { (value, label) ->
+                        FilterChip(selected = AnimationPreferences.toastStyle == value, onClick = { AnimationPreferences.toastStyle = value; AnimationPreferences.save(context, "anim_toast_style", value) }, label = { Text(label) })
+                    }
+                }
+            }
+        }
+        item { PreferenceSwitch("Pull-to-refresh elastic", "Enable the native pull-to-refresh interaction", AnimationPreferences.pullElastic) { v -> AnimationPreferences.pullElastic = v; AnimationPreferences.save(context, "anim_pull_elastic", v) } }
+        item { PreferenceSwitch("Skeleton shimmer", "Animate loading placeholders and image shimmer", AnimationPreferences.shimmer) { v -> AnimationPreferences.shimmer = v; AnimationPreferences.save(context, "anim_shimmer", v) } }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Animation speed", color = Ink, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("slow" to "Slow", "normal" to "Normal", "fast" to "Fast").forEach { (value, label) ->
+                        FilterChip(selected = AnimationPreferences.speed == value, onClick = { AnimationPreferences.speed = value; AnimationPreferences.save(context, "anim_speed", value) }, label = { Text(label) })
+                    }
+                }
+            }
+        }
         item { Text("App", color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.padding(top = 16.dp)) }
         item {
             PreferenceSwitch("Bangla interface", "Switch app language between English and Bangla", currentLanguage == "Bangla") { enabled ->
@@ -2257,7 +2318,7 @@ private fun SettingsScreen(store: FreeDataStore, hapticsEnabled: Boolean, protec
 private fun AnimatedNumber(value: Int, color: Color = Ink, fontSize: TextUnit = 16.sp, lineHeight: TextUnit = 22.sp) {
     val animatedValue by animateFloatAsState(
         targetValue = value.toFloat(),
-        animationSpec = spring(stiffness = 300f, dampingRatio = 0.9f),
+        animationSpec = if (AnimationPreferences.master) springSpec(300f, 0.9f) else snap(),
         label = "animated-number-$value"
     )
     Text("${animatedValue.roundToInt()}", color = color, fontSize = fontSize, lineHeight = lineHeight,
