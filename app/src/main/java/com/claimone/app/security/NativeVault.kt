@@ -16,12 +16,14 @@ object NativeVault {
     private external fun nativeLock(): String
     private external fun nativeAutoLockExpired(): Boolean
     private external fun nativeListAccounts(): String
+    private external fun nativeLoginCredentials(id: String): String
     private external fun nativeSaveAccount(accountJson: String): String
     private external fun nativeDeleteAccount(id: String): String
     private external fun nativeTotp(id: String): String
-    private external fun nativeExportBackup(): String
+    private external fun nativeExportBackup(password: String): String
     private external fun nativeCreateRecoveryBackup(code: String): String
     private external fun nativeImportBackup(backup: String, password: String): String
+    private external fun nativeSetUnlockPassword(password: String): String
     private external fun nativeScoreNotifications(input: String): String
 
     private val gson = Gson()
@@ -36,12 +38,14 @@ object NativeVault {
     @Synchronized fun lock() { checkResult(nativeLock()) }
     @Synchronized fun autoLockExpired(): Boolean = nativeAutoLockExpired()
     @Synchronized fun accounts(): List<AccountSummary> = data(nativeListAccounts(), Array<AccountSummary>::class.java).toList()
+    @Synchronized fun loginCredentials(id: String): LoginCredentials = data(nativeLoginCredentials(id), LoginCredentials::class.java)
     @Synchronized fun saveAccount(account: AccountSecret): AccountSummary = data(nativeSaveAccount(gson.toJson(account)), AccountSummary::class.java)
     @Synchronized fun deleteAccount(id: String) { checkResult(nativeDeleteAccount(id)) }
     @Synchronized fun totp(id: String): TotpCode = data(nativeTotp(id), TotpCode::class.java)
-    @Synchronized fun exportEncryptedBackup(): String = data(nativeExportBackup(), String::class.java)
+    @Synchronized fun exportEncryptedBackup(password: String): String = data(nativeExportBackup(password), String::class.java)
     @Synchronized fun createRecoveryBackup(code: String): String = data(nativeCreateRecoveryBackup(code), String::class.java)
     @Synchronized fun importEncryptedBackup(contents: String, password: String): VaultStatus = data(nativeImportBackup(contents, password), VaultStatus::class.java)
+    @Synchronized fun setUnlockPassword(password: String): VaultStatus = data(nativeSetUnlockPassword(password), VaultStatus::class.java)
     @Synchronized fun scoreNotifications(input: Any): List<NotificationCandidate> =
         data(nativeScoreNotifications(gson.toJson(input)), Array<NotificationCandidate>::class.java).toList()
 
@@ -62,8 +66,13 @@ data class VaultStatus(val configured: Boolean, val unlocked: Boolean)
 data class AccountSummary(
     val id: String,
     val account_type: String,
+    val account_name: String = "",
     val username: String,
+    val has_password: Boolean = false,
     val has_totp: Boolean,
+    val totp_algorithm: String = "SHA1",
+    val totp_digits: Int = 6,
+    val totp_period: Long = 30,
     val backup_code_count: Int,
     val passkey_enabled: Boolean,
     val notes: String = "",
@@ -72,16 +81,22 @@ data class AccountSummary(
 data class AccountSecret(
     val id: String,
     val accountType: String,
+    val accountName: String = "",
     val username: String,
+    val password: String = "",
     val totpInput: String = "",
+    val totpAlgorithm: String = "SHA1",
+    val totpDigits: Int = 6,
+    val totpPeriod: Long = 30,
     val backupCodes: String = "",
-    val passkeyEnabled: Boolean = false,
+    val passkeyEnabled: Boolean? = null,
     val notes: String = "",
     val loggedIn: Boolean = false,
     val clearTotp: Boolean = false,
     val clearBackupCodes: Boolean = false,
     val clearNotes: Boolean = false,
 )
+data class LoginCredentials(val username: String, val password: String)
 data class TotpCode(val code: String, val seconds_left: Long)
 data class NotificationCandidate(
     val id: String,

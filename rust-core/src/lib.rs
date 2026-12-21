@@ -15,6 +15,7 @@ use jni::{objects::{JClass, JString}, sys::{jboolean, jstring}, JNIEnv};
 use rand::{rngs::OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use sha1::Sha1;
+use sha2::{Sha256, Sha512};
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 const FORMAT_VERSION: u8 = 1;
@@ -22,6 +23,8 @@ const AAD: &[u8] = b"Claim One encrypted vault v1";
 const LEGACY_AAD: &[u8] = &[0x46, 0x72, 0x65, 0x65, 0x56, 0x61, 0x75, 0x6c, 0x74, 0x20, 0x65, 0x6e, 0x63, 0x72, 0x79, 0x70, 0x74, 0x65, 0x64, 0x20, 0x76, 0x61, 0x75, 0x6c, 0x74, 0x20, 0x76, 0x31];
 const AUTO_LOCK: Duration = Duration::from_secs(120);
 type HmacSha1 = Hmac<Sha1>;
+type HmacSha256 = Hmac<Sha256>;
+type HmacSha512 = Hmac<Sha512>;
 
 static VAULT: OnceLock<Mutex<Option<VaultManager>>> = OnceLock::new();
 fn global_vault() -> &'static Mutex<Option<VaultManager>> {
@@ -46,10 +49,21 @@ struct VaultData {
 struct AccountRecord {
     id: String,
     account_type: String,
+    #[serde(default)]
+    account_name: String,
     username: String,
+    #[serde(default)]
+    password: String,
     totp_secret: String,
+    #[serde(default = "default_totp_algorithm")]
+    totp_algorithm: String,
+    #[serde(default = "default_totp_digits")]
+    totp_digits: u32,
+    #[serde(default = "default_totp_period")]
+    totp_period: u64,
     backup_codes: Vec<String>,
-    passkey_enabled: bool,
+    #[serde(default)]
+    passkey_enabled: Option<bool>,
     notes: String,
     #[serde(default)]
     logged_in: bool,
@@ -60,13 +74,23 @@ struct AccountInput {
     id: String,
     #[serde(alias = "accountType")]
     account_type: String,
+    #[serde(default, alias = "accountName")]
+    account_name: String,
     username: String,
+    #[serde(default)]
+    password: String,
     #[serde(default, alias = "totpInput", alias = "totpSecret")]
     totp_secret: String,
+    #[serde(default = "default_totp_algorithm", alias = "totpAlgorithm")]
+    totp_algorithm: String,
+    #[serde(default = "default_totp_digits", alias = "totpDigits")]
+    totp_digits: u32,
+    #[serde(default = "default_totp_period", alias = "totpPeriod")]
+    totp_period: u64,
     #[serde(default, alias = "backupCodes")]
     backup_codes: String,
     #[serde(default, alias = "passkeyEnabled")]
-    passkey_enabled: bool,
+    passkey_enabled: Option<bool>,
     #[serde(default)]
     notes: String,
     #[serde(default, alias = "clearTotp")]
@@ -89,8 +113,13 @@ struct VaultStatus {
 struct AccountSummary {
     id: String,
     account_type: String,
+    account_name: String,
     username: String,
+    has_password: bool,
     has_totp: bool,
+    totp_algorithm: String,
+    totp_digits: u32,
+    totp_period: u64,
     backup_code_count: usize,
     passkey_enabled: bool,
     notes: String,
@@ -103,15 +132,30 @@ struct CurrentTotp {
     seconds_left: u64,
 }
 
+#[derive(Serialize, Zeroize, ZeroizeOnDrop)]
+struct LoginCredentials {
+    username: String,
+    password: String,
+}
+
+fn default_totp_algorithm() -> String { "SHA1".into() }
+fn default_totp_digits() -> u32 { 6 }
+fn default_totp_period() -> u64 { 30 }
+
 impl AccountRecord {
     fn summary(&self) -> AccountSummary {
         AccountSummary {
             id: self.id.clone(),
             account_type: self.account_type.clone(),
+            account_name: if self.account_name.is_empty() { self.account_type.clone() } else { self.account_name.clone() },
             username: self.username.clone(),
+            has_password: !self.password.is_empty(),
             has_totp: !self.totp_secret.is_empty(),
+            totp_algorithm: self.totp_algorithm.clone(),
+            totp_digits: self.totp_digits,
+            totp_period: self.totp_period,
             backup_code_count: self.backup_codes.len(),
-            passkey_enabled: self.passkey_enabled,
+            passkey_enabled: self.passkey_enabled.unwrap_or(false),
             notes: self.notes.clone(),
             logged_in: self.logged_in,
         }
@@ -179,6 +223,10 @@ impl VaultManager {
         if canonical == "Steam" && !input.totp_secret.trim().is_empty() {
             return Err("Steam Guard is managed by Steam; save recovery codes only".into());
         }
+        let algorithm = input.totp_algorithm.trim().to_ascii_uppercase();
+        if !matches!(algorithm.as_str(), "SHA1" | "SHA256" | "SHA512") || !matches!(input.totp_digits, 6 | 8) || !(15..=120).contains(&input.totp_period) {
+            return Err("Authenticator settings are invalid".into());
+        }
         let replacement_totp = if input.totp_secret.trim().is_empty() { None } else { Some(secret_from_input(&input.totp_secret)?) };
         let replacement_codes: Vec<String> = input.backup_codes.lines().map(str::trim).filter(|line| !line.is_empty()).map(ToOwned::to_owned).collect();
         let account_id = input.id.clone();
@@ -186,13 +234,20 @@ impl VaultManager {
         unlocked.last_activity = Instant::now();
         let existing_position = unlocked.data.accounts.iter().position(|existing| existing.id == account_id);
         let previous = existing_position.map(|position| &unlocked.data.accounts[position]);
+        let username = input.username.trim().to_string();
+        let account_name = if input.account_name.trim().is_empty() { format!("{canonical} · {username}") } else { input.account_name.trim().to_string() };
         let record = AccountRecord {
             id: account_id.clone(),
             account_type: canonical.to_string(),
-            username: input.username.trim().to_string(),
+            account_name,
+            username,
+            password: if input.password.is_empty() { previous.map(|account| account.password.clone()).unwrap_or_default() } else { input.password.clone() },
             totp_secret: if input.clear_totp { String::new() } else { replacement_totp.or_else(|| previous.map(|account| account.totp_secret.clone())).unwrap_or_default() },
+            totp_algorithm: algorithm,
+            totp_digits: input.totp_digits,
+            totp_period: input.totp_period,
             backup_codes: if input.clear_backup_codes { Vec::new() } else if !input.backup_codes.trim().is_empty() { replacement_codes } else { previous.map(|account| account.backup_codes.clone()).unwrap_or_default() },
-            passkey_enabled: input.passkey_enabled,
+            passkey_enabled: Some(input.passkey_enabled.unwrap_or_else(|| previous.and_then(|account| account.passkey_enabled).unwrap_or(false))),
             notes: if input.clear_notes { String::new() } else if input.notes.is_empty() { previous.map(|account| account.notes.clone()).unwrap_or_default() } else { input.notes.clone() },
             logged_in: input.logged_in,
         };
@@ -214,6 +269,13 @@ impl VaultManager {
         Ok(unlocked.data.accounts.iter().map(AccountRecord::summary).collect())
     }
 
+    fn login_credentials(&mut self, id: &str) -> Result<LoginCredentials, String> {
+        let unlocked = self.require_unlocked()?;
+        unlocked.last_activity = Instant::now();
+        let account = unlocked.data.accounts.iter().find(|account| account.id == id).ok_or_else(|| "Account was not found".to_string())?;
+        Ok(LoginCredentials { username: account.username.clone(), password: account.password.clone() })
+    }
+
     fn delete_account(&mut self, id: &str) -> Result<(), String> {
         let unlocked = self.require_unlocked()?;
         unlocked.last_activity = Instant::now();
@@ -228,13 +290,18 @@ impl VaultManager {
         let account = unlocked.data.accounts.iter().find(|account| account.id == id).ok_or_else(|| "Account was not found".to_string())?;
         if account.totp_secret.is_empty() { return Err("This account has no TOTP secret".into()); }
         let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-        totp(&account.totp_secret, now)
+        totp(&account.totp_secret, now, &account.totp_algorithm, account.totp_digits, account.totp_period)
     }
 
-    fn export_backup(&mut self) -> Result<String, String> {
+    fn export_backup(&mut self, export_password: String) -> Result<String, String> {
+        let export_password = Zeroizing::new(export_password);
+        if export_password.chars().count() < 12 { return Err("Export password must contain at least 12 characters".into()); }
         let unlocked = self.require_unlocked()?;
         unlocked.last_activity = Instant::now();
-        fs::read_to_string(&self.path).map_err(|error| format!("Could not read encrypted backup: {error}"))
+        let mut salt = [0_u8; 16]; OsRng.fill_bytes(&mut salt);
+        let key = derive_key(&export_password, &salt)?;
+        let envelope = encrypt(&unlocked.data, &salt, &*key)?;
+        serde_json::to_string(&envelope).map_err(|error| format!("Could not encode encrypted backup: {error}"))
     }
 
     fn create_recovery_backup(&mut self, recovery_code: String) -> Result<String, String> {
@@ -255,6 +322,28 @@ impl VaultManager {
         let (salt, key, data) = decrypt(&envelope, &password)?;
         self.unlocked = Some(UnlockedVault { key, salt, data, last_activity: Instant::now() });
         self.persist()
+    }
+
+    fn set_unlock_password(&mut self, password: String) -> Result<(), String> {
+        let password = Zeroizing::new(password);
+        if password.chars().count() < 12 { return Err("Vault password must contain at least 12 characters".into()); }
+        let mut salt = [0_u8; 16]; OsRng.fill_bytes(&mut salt);
+        let key = derive_key(&password, &salt)?;
+        let (previous_key, previous_salt) = {
+            let unlocked = self.require_unlocked()?;
+            let previous_key = std::mem::replace(&mut unlocked.key, key);
+            let previous_salt = std::mem::replace(&mut unlocked.salt, salt);
+            unlocked.last_activity = Instant::now();
+            (previous_key, previous_salt)
+        };
+        if let Err(error) = self.persist() {
+            if let Some(unlocked) = self.unlocked.as_mut() {
+                unlocked.key = previous_key;
+                unlocked.salt = previous_salt;
+            }
+            return Err(error);
+        }
+        Ok(())
     }
 
     fn require_unlocked(&mut self) -> Result<&mut UnlockedVault, String> {
@@ -290,6 +379,7 @@ fn canonical_type(value: &str) -> Result<&'static str, String> {
         "steam" => Ok("Steam"), "epic" => Ok("Epic"), "gog" => Ok("GOG"), "ubisoft" => Ok("Ubisoft"), "ea" => Ok("EA"),
         "riot" => Ok("Riot"), "xbox" => Ok("Xbox"), "playstation" => Ok("PlayStation"), "nintendo" => Ok("Nintendo"),
         "discord" => Ok("Discord"), "github" => Ok("GitHub"), "microsoft" => Ok("Microsoft"),
+        "prime gaming" => Ok("Prime Gaming"), "spotify" => Ok("Spotify"), "custom" => Ok("Custom"),
         _ => Err("Unsupported account template".into()),
     }
 }
@@ -311,19 +401,29 @@ fn secret_from_input(input: &str) -> Result<String, String> {
     Ok(normalized.to_string())
 }
 
-fn totp(secret: &str, timestamp: u64) -> Result<CurrentTotp, String> {
+fn totp(secret: &str, timestamp: u64, algorithm: &str, digits: u32, period: u64) -> Result<CurrentTotp, String> {
+    if !(6..=8).contains(&digits) || period == 0 { return Err("Authenticator settings are invalid".into()); }
     let mut key = BASE32_NOPAD.decode(secret.as_bytes()).map_err(|_| "Stored TOTP key is invalid".to_string())?;
-    let counter = timestamp / 30;
-    let mut mac = <HmacSha1 as Mac>::new_from_slice(&key).map_err(|_| "Invalid TOTP key".to_string())?;
-    mac.update(&counter.to_be_bytes());
-    let mut digest = mac.finalize().into_bytes();
+    let counter = timestamp / period;
+    let mut digest = match algorithm.to_ascii_uppercase().as_str() {
+        "SHA1" => hotp::<HmacSha1>(&key, counter)?,
+        "SHA256" => hotp::<HmacSha256>(&key, counter)?,
+        "SHA512" => hotp::<HmacSha512>(&key, counter)?,
+        _ => { key.zeroize(); return Err("Authenticator settings are invalid".into()); }
+    };
     let offset = (digest[digest.len() - 1] & 0x0f) as usize;
-    let number = (u32::from(digest[offset] & 0x7f) << 24) | (u32::from(digest[offset + 1]) << 16)
-        | (u32::from(digest[offset + 2]) << 8) | u32::from(digest[offset + 3]);
-    let code = number % 1_000_000;
-    for byte in digest.iter_mut() { *byte = 0; }
+    let number = (u64::from(digest[offset] & 0x7f) << 24) | (u64::from(digest[offset + 1]) << 16)
+        | (u64::from(digest[offset + 2]) << 8) | u64::from(digest[offset + 3]);
+    let code = number % 10_u64.pow(digits);
+    digest.zeroize();
     key.zeroize();
-    Ok(CurrentTotp { code: format!("{code:06}"), seconds_left: 30 - timestamp % 30 })
+    Ok(CurrentTotp { code: format!("{code:0digits$}"), seconds_left: period - timestamp % period })
+}
+
+fn hotp<M: Mac>(key: &[u8], counter: u64) -> Result<Vec<u8>, String> {
+    let mut mac = <M as Mac>::new_from_slice(key).map_err(|_| "Invalid TOTP key".to_string())?;
+    mac.update(&counter.to_be_bytes());
+    Ok(mac.finalize().into_bytes().to_vec())
 }
 
 fn derive_key(password: &str, salt: &[u8; 16]) -> Result<Zeroizing<[u8; 32]>, String> {
@@ -423,6 +523,12 @@ pub extern "system" fn Java_com_claimone_app_security_NativeVault_nativeListAcco
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_claimone_app_security_NativeVault_nativeLoginCredentials(mut env: JNIEnv, _class: JClass, id: JString) -> jstring {
+    let result = read_string(&mut env, id).map(|id| with_vault(|vault| vault.login_credentials(&id)));
+    match result { Ok(value) => output_string(&mut env, value), Err(error) => output_string(&mut env, json_error(error)) }
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_claimone_app_security_NativeVault_nativeSaveAccount(mut env: JNIEnv, _class: JClass, account_json: JString) -> jstring {
     let result = read_string(&mut env, account_json).map(|account_json| with_vault(|vault| vault.save_account(account_json)));
     match result { Ok(value) => output_string(&mut env, value), Err(error) => output_string(&mut env, json_error(error)) }
@@ -441,8 +547,9 @@ pub extern "system" fn Java_com_claimone_app_security_NativeVault_nativeTotp(mut
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_claimone_app_security_NativeVault_nativeExportBackup(mut env: JNIEnv, _class: JClass) -> jstring {
-    output_string(&mut env, with_vault(|vault| vault.export_backup()))
+pub extern "system" fn Java_com_claimone_app_security_NativeVault_nativeExportBackup(mut env: JNIEnv, _class: JClass, password: JString) -> jstring {
+    let result = read_string(&mut env, password).map(|password| with_vault(|vault| vault.export_backup(password)));
+    match result { Ok(value) => output_string(&mut env, value), Err(error) => output_string(&mut env, json_error(error)) }
 }
 
 #[no_mangle]
@@ -459,6 +566,12 @@ pub extern "system" fn Java_com_claimone_app_security_NativeVault_nativeImportBa
         (Ok(backup), Ok(password)) => output_string(&mut env, with_vault(|vault| vault.import_backup(backup, password).map(|_| vault.status()))),
         (Err(error), _) | (_, Err(error)) => output_string(&mut env, json_error(error)),
     }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_claimone_app_security_NativeVault_nativeSetUnlockPassword(mut env: JNIEnv, _class: JClass, password: JString) -> jstring {
+    let result = read_string(&mut env, password).map(|password| with_vault(|vault| vault.set_unlock_password(password).map(|_| vault.status())));
+    match result { Ok(value) => output_string(&mut env, value), Err(error) => output_string(&mut env, json_error(error)) }
 }
 
 #[derive(Serialize)]
@@ -570,6 +683,33 @@ mod tests {
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].id, "1");
         assert_eq!(result[0].kind, "wishlist_free");
+    }
+
+    #[test]
+    fn exported_backup_uses_a_separate_password() {
+        let path = std::env::temp_dir().join(format!("claimone-export-{}.enc", uuid::Uuid::new_v4()));
+        let mut vault = VaultManager::new(path.clone());
+        vault.create("vault-master-test-password".into()).unwrap();
+        let exported = vault.export_backup("separate-export-test-password".into()).unwrap();
+        let envelope: Envelope = serde_json::from_str(&exported).unwrap();
+        assert!(decrypt(&envelope, "separate-export-test-password").is_ok());
+        assert!(decrypt(&envelope, "vault-master-test-password").is_err());
+        assert!(vault.export_backup("short".into()).is_err());
+        vault.lock();
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn set_unlock_password_rekeys_the_local_vault() {
+        let path = std::env::temp_dir().join(format!("claimone-rekey-{}.enc", uuid::Uuid::new_v4()));
+        let mut vault = VaultManager::new(path.clone());
+        vault.create("first-test-password".into()).unwrap();
+        vault.set_unlock_password("replacement-test-password".into()).unwrap();
+        vault.lock();
+        assert!(vault.unlock("first-test-password".into()).is_err());
+        vault.unlock("replacement-test-password".into()).unwrap();
+        vault.lock();
+        let _ = fs::remove_file(path);
     }
 
     #[test]
