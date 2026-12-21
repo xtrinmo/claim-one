@@ -1,0 +1,88 @@
+package com.freevault.app.security
+
+import android.content.Context
+import com.google.gson.Gson
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import java.io.File
+
+object NativeVault {
+    init { System.loadLibrary("freevault_core") }
+
+    private external fun nativeInit(path: String): String
+    private external fun nativeStatus(): String
+    private external fun nativeCreate(password: String): String
+    private external fun nativeUnlock(password: String): String
+    private external fun nativeLock(): String
+    private external fun nativeAutoLockExpired(): Boolean
+    private external fun nativeListAccounts(): String
+    private external fun nativeSaveAccount(accountJson: String): String
+    private external fun nativeDeleteAccount(id: String): String
+    private external fun nativeTotp(id: String): String
+    private external fun nativeExportBackup(): String
+    private external fun nativeCreateRecoveryBackup(code: String): String
+    private external fun nativeImportBackup(backup: String, password: String): String
+    private external fun nativeScoreNotifications(input: String): String
+
+    private val gson = Gson()
+
+    @Synchronized fun initialize(context: Context) {
+        checkResult(nativeInit(File(context.filesDir, "vault/freevault.enc").absolutePath))
+    }
+
+    @Synchronized fun status(): VaultStatus = data(nativeStatus(), VaultStatus::class.java)
+    @Synchronized fun create(password: String): VaultStatus = data(nativeCreate(password), VaultStatus::class.java)
+    @Synchronized fun unlock(password: String): VaultStatus = data(nativeUnlock(password), VaultStatus::class.java)
+    @Synchronized fun lock() { checkResult(nativeLock()) }
+    @Synchronized fun autoLockExpired(): Boolean = nativeAutoLockExpired()
+    @Synchronized fun accounts(): List<AccountSummary> = data(nativeListAccounts(), Array<AccountSummary>::class.java).toList()
+    @Synchronized fun saveAccount(account: AccountSecret): AccountSummary = data(nativeSaveAccount(gson.toJson(account)), AccountSummary::class.java)
+    @Synchronized fun deleteAccount(id: String) { checkResult(nativeDeleteAccount(id)) }
+    @Synchronized fun totp(id: String): TotpCode = data(nativeTotp(id), TotpCode::class.java)
+    @Synchronized fun exportEncryptedBackup(): String = data(nativeExportBackup(), String::class.java)
+    @Synchronized fun createRecoveryBackup(code: String): String = data(nativeCreateRecoveryBackup(code), String::class.java)
+    @Synchronized fun importEncryptedBackup(contents: String, password: String): VaultStatus = data(nativeImportBackup(contents, password), VaultStatus::class.java)
+    @Synchronized fun scoreNotifications(input: Any): List<NotificationCandidate> =
+        data(nativeScoreNotifications(gson.toJson(input)), Array<NotificationCandidate>::class.java).toList()
+
+    private fun <T> data(raw: String, type: Class<T>): T {
+        val root = JsonParser.parseString(raw).asJsonObject
+        if (!root.get("ok").asBoolean) error(root.get("error")?.asString ?: "Native core failed")
+        val value = root.get("data") ?: error("Native core returned no data")
+        return gson.fromJson(value, type)
+    }
+
+    private fun checkResult(raw: String) {
+        val root: JsonObject = JsonParser.parseString(raw).asJsonObject
+        if (!root.get("ok").asBoolean) error(root.get("error")?.asString ?: "Native core failed")
+    }
+}
+
+data class VaultStatus(val configured: Boolean, val unlocked: Boolean)
+data class AccountSummary(
+    val id: String,
+    val account_type: String,
+    val username: String,
+    val has_totp: Boolean,
+    val backup_code_count: Int,
+    val passkey_enabled: Boolean,
+)
+data class AccountSecret(
+    val id: String,
+    val accountType: String,
+    val username: String,
+    val totpInput: String = "",
+    val backupCodes: String = "",
+    val passkeyEnabled: Boolean = false,
+    val notes: String = "",
+)
+data class TotpCode(val code: String, val seconds_left: Long)
+data class NotificationCandidate(
+    val id: String,
+    val kind: String,
+    val title: String,
+    val platform: String,
+    val claim_url: String,
+    val deep_link: String,
+    val score: Int,
+)

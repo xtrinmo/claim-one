@@ -1,0 +1,29 @@
+# Native Android and Rust build output
+/.gradle/
+/app/build/
+/app/src/main/jniLibs/
+/rust-core/target/
+/site/
+/dist/
+
+# Legacy web/Tauri prototype is not part of the native Android app
+/src-tauri/
+/index.html
+/styles.css
+/app.js
+/web-fallback.js
+/scripts/build_frontend.py
+
+# Local tools and machine-specific Android configuration
+/node_modules/
+__pycache__/
+*.py[cod]
+local.properties
+.env
+.env.*
+*.jks
+*.keystore
+*.p12
+*.pem
+*.enc
+*.recovery

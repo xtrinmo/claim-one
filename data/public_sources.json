@@ -1,0 +1,8 @@
+{
+  "feeds": [
+    {"name": "Fab assets", "url": ""},
+    {"name": "Play Store free apps", "url": ""},
+    {"name": "Free courses", "url": ""},
+    {"name": "Free software", "url": ""}
+  ]
+}

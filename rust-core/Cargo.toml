@@ -1,0 +1,30 @@
+[package]
+name = "freevault_core"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "freevault_core"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+argon2 = "0.5"
+base64 = "0.22"
+chacha20poly1305 = "0.10"
+chrono = { version = "0.4", features = ["serde"] }
+data-encoding = "2"
+hmac = "0.12"
+jni = "0.21"
+rand = "0.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.10"
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+zeroize = { version = "1", features = ["derive"] }
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+strip = true
