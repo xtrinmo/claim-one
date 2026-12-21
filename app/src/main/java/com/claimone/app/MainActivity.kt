@@ -17,7 +17,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -43,6 +42,7 @@ import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -56,6 +56,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.compose.ui.res.painterResource
 import androidx.lifecycle.lifecycleScope
+import com.claimone.app.data.ACCOUNT_PROVIDERS
 import com.claimone.app.data.PROVIDERS
 import com.claimone.app.data.ProviderTemplate
 import com.claimone.app.data.providerTemplate
@@ -82,7 +83,8 @@ import java.time.Instant
 import java.util.UUID
 
 private val Ink = Color(0xFFFFFFFF)
-private val Muted = Color(0xFFA3A3A3)
+private val Muted = Color(0xFFB3B3B3)
+private val SheetMuted = Color(0xFFA3A3A3)
 private val Dim = Color(0xFF737373)
 private val Canvas = Color(0xFF000000)
 private val Blue = Color(0xFFFFFFFF)
@@ -92,11 +94,11 @@ private val Panel = Color(0xFF0A0A0A)
 private val Border = Color(0xFF262626)
 private val ErrorText = Color(0xFFFCA5A5)
 private val ClaimOneTypography = Typography(
-    displayLarge = androidx.compose.ui.text.TextStyle(fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.SemiBold, platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)),
-    headlineLarge = androidx.compose.ui.text.TextStyle(fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.SemiBold, platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)),
-    titleLarge = androidx.compose.ui.text.TextStyle(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)),
-    bodyLarge = androidx.compose.ui.text.TextStyle(fontSize = 15.sp, lineHeight = 22.sp, platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)),
-    labelLarge = androidx.compose.ui.text.TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)),
+    displayLarge = androidx.compose.ui.text.TextStyle(fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp, platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)),
+    headlineLarge = androidx.compose.ui.text.TextStyle(fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp, platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)),
+    titleLarge = androidx.compose.ui.text.TextStyle(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp, platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)),
+    bodyLarge = androidx.compose.ui.text.TextStyle(fontSize = 14.sp, lineHeight = 20.sp, platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)),
+    labelLarge = androidx.compose.ui.text.TextStyle(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium, platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)),
     bodySmall = androidx.compose.ui.text.TextStyle(fontSize = 11.sp, lineHeight = 15.sp, platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)),
 )
 
@@ -148,7 +150,7 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int) {
     val store = remember { FreeDataStore(context) }
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf(runCatching { NativeVault.status() }.getOrElse { VaultStatus(false, false) }) }
-    var page by remember { mutableStateOf("Free") }
+    var page by remember { mutableStateOf("Home") }
     var items by remember { mutableStateOf<List<Giveaway>>(emptyList()) }
     var claimed by remember { mutableStateOf<Set<String>>(emptySet()) }
     var claimedLibrary by remember { mutableStateOf<List<Giveaway>>(emptyList()) }
@@ -160,14 +162,16 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int) {
     var offline by remember { mutableStateOf(false) }
     var cacheUpdatedAt by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var initializing by remember { mutableStateOf(true) }
+    var protectionEnabled by remember { mutableStateOf(false) }
+    var showProtectionSheet by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var selectedClaim by remember { mutableStateOf<Giveaway?>(null) }
     var selectedDetail by remember { mutableStateOf<Giveaway?>(null) }
     var offerKind by remember { mutableStateOf("All") }
     var preferredClaimAccountId by remember { mutableStateOf<String?>(null) }
-    var pendingProviderLogin by remember { mutableStateOf<String?>(null) }
-    var providerLoginStartedAt by remember { mutableIntStateOf(-1) }
-    var providerReturned by remember { mutableStateOf<String?>(null) }
+    var loginFlowAccount by remember { mutableStateOf<AccountSummary?>(null) }
+    var claimAfterLogin by remember { mutableStateOf<Giveaway?>(null) }
     var pendingClaim by remember { mutableStateOf<Giveaway?>(null) }
     var claimStartedAtResume by remember { mutableIntStateOf(-1) }
     var confirmClaimOnReturn by remember { mutableStateOf(false) }
@@ -175,8 +179,6 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int) {
     var claimFailure by remember { mutableStateOf<String?>(null) }
     var retryClaim by remember { mutableStateOf<Giveaway?>(null) }
     var showUniversalSearch by remember { mutableStateOf(false) }
-    var onboardingDone by remember { mutableStateOf(false) }
-    var firstLaunch by remember { mutableStateOf(false) }
     var isBangla by remember { mutableStateOf(false) }
     var hapticsEnabled by remember { mutableStateOf(true) }
     var currentDeepLink by remember { mutableStateOf(incomingUri?.lastPathSegment) }
@@ -202,17 +204,41 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int) {
     }
 
     LaunchedEffect(Unit) {
-        onboardingDone = context.getSharedPreferences("claimone_app", Context.MODE_PRIVATE).getBoolean("onboarding_done", false)
-        isBangla = context.getSharedPreferences("claimone_app", Context.MODE_PRIVATE).getString("language", "English") == "Bangla"
+        val preferences = context.getSharedPreferences("claimone_app", Context.MODE_PRIVATE)
+        protectionEnabled = preferences.getBoolean("vault_lock_enabled", false)
+        val current = runCatching { NativeVault.status() }.getOrDefault(VaultStatus(false, false))
+        val storedDeviceKey = preferences.getString("device_vault_key", null)
+        if (!current.configured) {
+            val generatedKey = UUID.randomUUID().toString() + UUID.randomUUID().toString()
+            runCatching { withContext(Dispatchers.IO) { NativeVault.create(generatedKey) } }
+                .onSuccess { status = it; preferences.edit().putString("device_vault_key", generatedKey).apply() }
+                .onFailure { status = NativeVault.status(); message = it.message ?: "Could not initialize the local vault" }
+        } else {
+            status = current
+            if (!protectionEnabled && storedDeviceKey != null && !current.unlocked) {
+                runCatching { withContext(Dispatchers.IO) { NativeVault.unlock(storedDeviceKey) } }
+                    .onSuccess { status = it }
+                    .onFailure { message = it.message ?: "Could not unlock the local vault" }
+            }
+        }
+        isBangla = preferences.getString("language", "English") == "Bangla"
         hapticsEnabled = store.hapticsEnabled()
-        firstLaunch = !onboardingDone
         refresh()
         refreshAccounts()
+        initializing = false
     }
-    LaunchedEffect(status.unlocked) {
+    LaunchedEffect(status.unlocked, protectionEnabled) {
         while (status.unlocked) {
             delay(1_000)
-            if (NativeVault.autoLockExpired()) { status = NativeVault.status(); accounts = emptyList() }
+            if (NativeVault.autoLockExpired()) {
+                status = NativeVault.status()
+                accounts = emptyList()
+                if (!protectionEnabled) {
+                    val autoKey = context.getSharedPreferences("claimone_app", Context.MODE_PRIVATE).getString("device_vault_key", null)
+                    if (autoKey != null) runCatching { withContext(Dispatchers.IO) { NativeVault.unlock(autoKey) } }
+                        .onSuccess { status = it; accounts = runCatching { NativeVault.accounts() }.getOrDefault(emptyList()) }
+                }
+            }
         }
     }
     LaunchedEffect(message) { message?.let { snackbar.showSnackbar(it); message = null } }
@@ -225,19 +251,30 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int) {
     LaunchedEffect(resumeVersion, pendingClaim) {
         if (pendingClaim != null && claimStartedAtResume >= 0 && resumeVersion > claimStartedAtResume) confirmClaimOnReturn = true
     }
-    LaunchedEffect(resumeVersion, pendingProviderLogin, providerLoginStartedAt) {
-        val provider = pendingProviderLogin
-        if (provider != null && providerLoginStartedAt >= 0 && resumeVersion > providerLoginStartedAt) {
-            providerReturned = provider
-            pendingProviderLogin = null
+    fun launchProviderLogin(provider: ProviderTemplate) {
+        if (provider.loginUrl.isBlank()) {
+            message = "Add the official sign-in page for this custom account before opening it."
+            return
         }
+        runCatching { CustomTabsIntent.Builder().setShowTitle(true)
+            .setInitialActivityHeightPx((activity.resources.displayMetrics.heightPixels * 0.82f).toInt(), CustomTabsIntent.ACTIVITY_HEIGHT_ADJUSTABLE)
+            .build().launchUrl(activity, Uri.parse(provider.loginUrl)) }
+            .onFailure { message = "Could not open ${provider.name} sign-in: ${it.message ?: "browser unavailable"}" }
     }
 
-    fun launchProviderLogin(provider: ProviderTemplate) {
-        pendingProviderLogin = provider.name
-        providerLoginStartedAt = resumeVersion
-        runCatching { CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(activity, Uri.parse(provider.loginUrl)) }
-            .onFailure { pendingProviderLogin = null; message = "Could not open ${provider.name} sign-in: ${it.message ?: "browser unavailable"}" }
+    fun confirmLogin(account: AccountSummary) {
+        scope.launch {
+            runCatching { NativeVault.saveAccount(AccountSecret(id = account.id, accountType = account.account_type, accountName = account.account_name, username = account.username, loggedIn = true)) }
+                .onSuccess {
+                    refreshAccounts()
+                    loginFlowAccount = null
+                    val queued = claimAfterLogin
+                    claimAfterLogin = null
+                    if (queued != null) { preferredClaimAccountId = account.id; selectedClaim = queued }
+                    else message = "Login status confirmed by you"
+                }
+                .onFailure { message = it.message ?: "Could not save login status" }
+        }
     }
 
     val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -248,11 +285,13 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int) {
     MaterialTheme(colorScheme = darkColorScheme(primary = Color.White, onPrimary = Color.Black, secondary = Muted, onSecondary = Color.Black,
         background = Canvas, onBackground = Color.White, surface = SurfaceWhite, onSurface = Color.White, surfaceVariant = Panel,
         onSurfaceVariant = Muted, outline = Border, error = ErrorText, onError = Color.Black), typography = ClaimOneTypography) {
-        if (firstLaunch) {
-            OnboardingScreen(onContinue = {
-                context.getSharedPreferences("claimone_app", Context.MODE_PRIVATE).edit().putBoolean("onboarding_done", true).apply()
-                firstLaunch = false
-            })
+        if (initializing) {
+            Box(Modifier.fillMaxSize().background(Canvas), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("CLAIM ONE", color = Muted, fontSize = 10.sp, letterSpacing = 2.sp)
+                    CircularProgressIndicator(color = Ink, trackColor = Border)
+                }
+            }
             return@MaterialTheme
         }
         if (!status.unlocked) {
@@ -291,11 +330,16 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int) {
             },
         ) { padding ->
             Column(Modifier.fillMaxSize().padding(bottom = padding.calculateBottomPadding())) {
-                TopHeader(page, offline, busy, isBangla, onRefresh = { scope.launch { refresh() } }, onSearch = { showUniversalSearch = true }, onMore = { page = "More" }, onLock = {
+                TopHeader(page, offline, busy, isBangla, showLock = protectionEnabled, onRefresh = { scope.launch { refresh() } }, onSearch = { showUniversalSearch = true }, onMore = { page = "Profile" }, onLock = {
                     NativeVault.lock(); status = NativeVault.status(); accounts = emptyList()
                 })
                 AnimatedContent(targetState = page, label = "tab") { target ->
                     when (target) {
+                        "Home" -> HomeScreen(items = items, accounts = accounts, claimedCount = claimed.size, onNavigate = { page = it }, onOffer = { selectedDetail = it })
+                        "Library" -> LibraryScreen(
+                            claimedItems = claimedLibrary, savedItems = items.filter { it.id in saved },
+                            onOffer = { selectedDetail = it },
+                        )
                         "Free" -> FreeScreen(
                             items = items, claimed = claimed, saved = saved, bangla = isBangla, search = search,
                             selectedPlatform = platform, sort = sort, offerKind = offerKind, offline = offline, cacheUpdatedAt = cacheUpdatedAt, busy = busy,
@@ -312,15 +356,20 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int) {
                         )
                         "Accounts" -> AccountsScreen(
                             accounts = accounts,
-                            returnedProvider = providerReturned,
-                            onProviderReturnedConsumed = { providerReturned = null },
-                            onProviderLogin = ::launchProviderLogin,
+                            onLoginAnywhere = { provider -> providerTemplate(provider)?.let(::launchProviderLogin) },
+                            onMyCodes = { page = "Auth" },
                             onCreate = { account -> scope.launch {
-                                runCatching { NativeVault.saveAccount(account) }.onSuccess { refreshAccounts(); message = "${account.accountType} account saved securely" }
-                                    .onFailure { message = it.message ?: "Account could not be saved" }
+                                val firstAccount = accounts.isEmpty()
+                                runCatching { NativeVault.saveAccount(account) }.onSuccess {
+                                    refreshAccounts()
+                                    message = "${account.accountType} account saved in your encrypted vault"
+                                    val preferences = context.getSharedPreferences("claimone_app", Context.MODE_PRIVATE)
+                                    if (firstAccount && !preferences.getBoolean("protection_prompt_seen", false)) showProtectionSheet = true
+                                }.onFailure { message = it.message ?: "Account could not be saved" }
                             } },
                             onDelete = { account -> scope.launch { runCatching { NativeVault.deleteAccount(account.id) }.onSuccess { refreshAccounts() }.onFailure { message = it.message } } },
                             onOpen = { openOfficial(context, it) },
+                            onLogin = { loginFlowAccount = it },
                             onClaimFree = { account -> preferredClaimAccountId = account.id; page = "Free"; message = "Choose an offer to claim with ${account.account_type}" },
                             onCopyTotp = { account -> copyTotp(context, account, clipboard) { message = it } },
                             onScanTotp = { callback ->
@@ -328,20 +377,8 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int) {
                                 IntentIntegrator(activity).setPrompt("Scan the provider's authenticator setup QR")
                                     .setBeepEnabled(false).setOrientationLocked(false).initiateScan()
                             },
-                            onEnableBiometric = { password -> BiometricVault.enable(activity, password) { result ->
-                                result.onSuccess { message = "Biometric unlock enabled on this device" }.onFailure { message = it.message }
-                            } },
                         )
-                        "Auth" -> AuthScreen(accounts, onCode = { account ->
-                            runCatching { NativeVault.totp(account.id) }.onSuccess { code ->
-                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(code.code))
-                                message = "Authentication code copied"
-                                Handler(Looper.getMainLooper()).postDelayed({
-                                    val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    if (manager.primaryClip?.getItemAt(0)?.text?.toString() == code.code) manager.setPrimaryClip(ClipData.newPlainText("", ""))
-                                }, 30_000)
-                            }.onFailure { message = it.message ?: "No authenticator code available" }
-                        }, onOpen = { openOfficial(context, it) })
+                        "Auth" -> AuthScreen(accounts, onCode = { account -> copyTotp(context, account, clipboard) { message = it } }, onOpen = { openOfficial(context, it) })
                         "Devices" -> DevicesScreen(
                             onScan = { callback ->
                                 PairingScanRelay.onScanned = callback
@@ -354,11 +391,22 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int) {
                             onCreateQr = { DevicePairing.makeRequest(context, Build.MODEL ?: "Android device") },
                             devices = DevicePairing.devices(context),
                             onRevoke = { DevicePairing.revoke(context, it); message = "Device access revoked" },
-                            onExport = { page = "More" },
+                            onExport = { page = "Profile" },
                         )
-                        else -> MoreScreen(store, claimedLibrary, hapticsEnabled, onHapticsChanged = { hapticsEnabled = it }, onLanguageChanged = { isBangla = it }, onMessage = { message = it }, onBackup = { page = "More" }, onLock = {
+                        "Profile" -> MoreScreen(store, claimedLibrary, hapticsEnabled, protectionEnabled, onHapticsChanged = { hapticsEnabled = it }, onBackupImported = {
+                            protectionEnabled = false
+                            scope.launch { refreshAccounts() }
+                        }, onProtectionToggle = { enabled ->
+                            if (enabled) showProtectionSheet = true
+                            else BiometricVault.prompt(activity, { deviceKey ->
+                                context.getSharedPreferences("claimone_app", Context.MODE_PRIVATE).edit().putString("device_vault_key", deviceKey)
+                                    .putBoolean("vault_lock_enabled", false).apply()
+                                BiometricVault.disable(context); protectionEnabled = false; message = "App lock turned off"
+                            }, { message = it })
+                        }, onLanguageChanged = { isBangla = it }, onMessage = { message = it }, onNavigate = { page = it }, onBackup = { page = "Profile" }, onDevices = { page = "Devices" }, onLock = {
                             NativeVault.lock(); status = NativeVault.status(); accounts = emptyList()
                         })
+                        else -> HomeScreen(items, accounts, claimed.size, onNavigate = { page = it }, onOffer = { selectedDetail = it })
                     }
                 }
             }
@@ -366,6 +414,14 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int) {
 
     if (selectedClaim != null) {
         ClaimDialog(selectedClaim!!, accounts, preferredClaimAccountId, onDismiss = { selectedClaim = null; preferredClaimAccountId = null }, onOpen = { item, account ->
+            if (account == null) {
+                selectedClaim = null
+                claimFailure = "Link a matching provider account before starting this claim."
+            } else if (!account.logged_in) {
+                selectedClaim = null
+                claimAfterLogin = item
+                loginFlowAccount = account
+            } else {
             val url = item.claimUrl()
             if (url.isBlank()) {
                 retryClaim = item
@@ -383,13 +439,16 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int) {
                 claimStartedAtResume = resumeVersion
                 claimFailure = null
                 runCatching {
-                    CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(activity, Uri.parse(url))
+                    CustomTabsIntent.Builder().setShowTitle(true)
+                        .setInitialActivityHeightPx((activity.resources.displayMetrics.heightPixels * 0.82f).toInt(), CustomTabsIntent.ACTIVITY_HEIGHT_ADJUSTABLE)
+                        .build().launchUrl(activity, Uri.parse(url))
                 }.onFailure {
                     pendingClaim = null
                     claimFailure = "Could not open the official claim page: ${it.message ?: "browser unavailable"}"
                 }
             }
             selectedClaim = null
+            }
         })
     }
     if (pendingClaim != null && !confirmClaimOnReturn) {
@@ -437,6 +496,52 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int) {
         OfferDetailDialog(item, onDismiss = { selectedDetail = null }, onClaim = { selectedDetail = null; selectedClaim = item },
             onSave = { scope.launch { store.toggleSaved(item.id); saved = store.saved() } },
             onShare = { shareOffer(context, item) }, onCopyCode = { copyText(context, item.code); message = "Public coupon code copied" })
+    }
+    loginFlowAccount?.let { account ->
+        LoginFlowSheet(
+            account = account,
+            onDismiss = { loginFlowAccount = null; claimAfterLogin = null },
+            onOpenProvider = { providerTemplate(account.account_type)?.let(::launchProviderLogin) ?: run { message = "No official sign-in page is configured for this account." } },
+            onCopyEmail = { copyText(context, account.username); message = "Email or username copied" },
+            onCopyPassword = {
+                runCatching { NativeVault.loginCredentials(account.id).password }.onSuccess { password ->
+                    if (password.isBlank()) message = "No password saved for this account"
+                    else { copySensitive(context, password); message = "Password copied; clipboard clears after 30 seconds" }
+                }.onFailure { message = it.message ?: "Password unavailable" }
+            },
+            onCopyCode = { copyTotp(context, account, clipboard) { message = it } },
+            onConfirmLogin = { confirmLogin(account) },
+        )
+    }
+    if (showProtectionSheet) {
+        ProtectionPromptSheet(
+            onDismiss = {
+                context.getSharedPreferences("claimone_app", Context.MODE_PRIVATE).edit()
+                    .putBoolean("protection_prompt_seen", true).putBoolean("protection_skipped", true).apply()
+                showProtectionSheet = false
+            },
+            onSkip = {
+                context.getSharedPreferences("claimone_app", Context.MODE_PRIVATE).edit()
+                    .putBoolean("protection_prompt_seen", true).putBoolean("protection_skipped", true).apply()
+                showProtectionSheet = false
+            },
+            onEnable = {
+                val preferences = context.getSharedPreferences("claimone_app", Context.MODE_PRIVATE)
+                val deviceKey = preferences.getString("device_vault_key", null)
+                if (deviceKey == null) {
+                    message = "Protection could not be enabled. Keep the vault open and try again from Profile settings."
+                    showProtectionSheet = false
+                } else BiometricVault.enable(activity, deviceKey) { result ->
+                    result.onSuccess {
+                        preferences.edit().remove("device_vault_key").putBoolean("vault_lock_enabled", true)
+                            .putBoolean("protection_prompt_seen", true).putBoolean("protection_skipped", false).apply()
+                        protectionEnabled = true
+                        showProtectionSheet = false
+                        message = "Device authentication protection enabled"
+                    }.onFailure { message = it.message ?: "Could not enable app protection" }
+                }
+            },
+        )
     }
     if (showUniversalSearch) UniversalSearchDialog(items, accounts, onDismiss = { showUniversalSearch = false },
         onGiveaway = { item -> showUniversalSearch = false; page = "Free"; selectedDetail = item },
@@ -529,35 +634,152 @@ private fun VaultGate(configured: Boolean, onUnlock: (String) -> Unit, onCreate:
 }
 
 @Composable
-private fun TopHeader(page: String, offline: Boolean, busy: Boolean, bangla: Boolean, onRefresh: () -> Unit, onSearch: () -> Unit, onMore: () -> Unit, onLock: () -> Unit) {
+private fun TopHeader(page: String, offline: Boolean, busy: Boolean, bangla: Boolean, showLock: Boolean, onRefresh: () -> Unit, onSearch: () -> Unit, onMore: () -> Unit, onLock: () -> Unit) {
     Row(Modifier.fillMaxWidth().background(Canvas).padding(horizontal = 20.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text("CLAIM ONE", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.8.sp)
-            Text(if (bangla) mapOf("Free" to "ফ্রি", "Accounts" to "অ্যাকাউন্ট", "Auth" to "অথেন্টিকেটর", "Devices" to "ডিভাইস", "More" to "আরও")[page] ?: page else page, color = Ink, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            Text("CLAIM ONE", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Medium, letterSpacing = 2.sp, maxLines = 1, softWrap = false)
+            Text(
+                if (bangla) mapOf("Home" to "হোম", "Library" to "লাইব্রেরি", "Free" to "ফ্রি", "Accounts" to "অ্যাকাউন্ট", "Auth" to "অথেন্টিকেটর", "Devices" to "ডিভাইস", "Profile" to "প্রোফাইল")[page] ?: page else page,
+                color = Ink, style = MaterialTheme.typography.displayLarge, maxLines = 1, softWrap = false,
+            )
         }
-        if (offline) AssistChip(onClick = {}, label = { Text("Offline") }, leadingIcon = { Icon(Icons.Filled.CloudOff, null) })
-        if (page == "Free") IconButton(onClick = onRefresh, enabled = !busy) { Icon(Icons.Filled.Refresh, "Refresh drops", tint = Blue) }
-        IconButton(onClick = onSearch) { Icon(Icons.Filled.Search, "Search Claim One", tint = Blue) }
-        IconButton(onClick = onMore) { Icon(Icons.Filled.MoreHoriz, "More settings", tint = Muted) }
-        IconButton(onClick = onLock) { Icon(Icons.Filled.Lock, "Lock vault", tint = Muted) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+            if (offline) AssistChip(onClick = {}, label = { Text("Offline", maxLines = 1, softWrap = false) }, leadingIcon = { Icon(Icons.Filled.CloudOff, null) })
+            if (page == "Free") IconButton(onClick = onRefresh, enabled = !busy, modifier = Modifier.size(44.dp)) { Icon(Icons.Filled.Refresh, "Refresh drops", tint = Blue) }
+            IconButton(onClick = onSearch, modifier = Modifier.size(44.dp)) { Icon(Icons.Filled.Search, "Search Claim One", tint = Blue) }
+            IconButton(onClick = onMore, modifier = Modifier.size(44.dp)) { Icon(Icons.Filled.Person, "Open profile", tint = Muted) }
+            if (showLock) IconButton(onClick = onLock, modifier = Modifier.size(44.dp)) { Icon(Icons.Filled.Lock, "Lock vault", tint = Muted) }
+        }
     }
 }
 
 @Composable
 private fun FloatingPillNav(current: String, bangla: Boolean, onSelect: (String) -> Unit) {
     val tabs = listOf("Free" to Icons.Filled.CardGiftcard, "Accounts" to Icons.Filled.AccountCircle, "Auth" to Icons.Filled.VpnKey, "Devices" to Icons.Filled.Devices)
-    Box(Modifier.fillMaxWidth().background(Canvas).padding(horizontal = 22.dp, vertical = 11.dp), contentAlignment = Alignment.Center) {
-        Surface(color = Panel, shape = RoundedCornerShape(28.dp)) {
-            Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+    val labels = if (bangla) mapOf("Free" to "ফ্রি", "Accounts" to "অ্যাকাউন্ট", "Auth" to "অথ", "Devices" to "ডিভাইস") else emptyMap()
+    Box(Modifier.fillMaxWidth().height(72.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+        Surface(Modifier.fillMaxSize(), color = SurfaceWhite, shape = RoundedCornerShape(36.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+            Row(Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 tabs.forEach { (name, icon) ->
                     val selected = current == name
-                    val width by animateFloatAsState(if (selected) 1.24f else 1f, label = "nav-pill")
-                    Row(Modifier.weight(width).clip(CircleShape).background(if (selected) Color.White else Color.Transparent)
-                        .clickable { onSelect(name) }.padding(horizontal = if (selected) 14.dp else 12.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                        Icon(icon, null, tint = if (selected) Color.Black else Muted, modifier = Modifier.size(19.dp))
-                        if (selected) { Spacer(Modifier.width(7.dp)); Text(if (bangla) mapOf("Free" to "ফ্রি", "Accounts" to "অ্যাকাউন্ট", "Auth" to "অথ", "Devices" to "ডিভাইস")[name] ?: name else name, color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                    val label = labels[name] ?: name
+                    Box(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 2.dp)
+                        .clip(RoundedCornerShape(28.dp)).background(if (selected) Color.White else Color.Transparent)
+                        .clickable { onSelect(name) }, contentAlignment = Alignment.Center) {
+                        if (selected) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 3.dp), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center) {
+                                Icon(icon, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(3.dp))
+                                Text(label, color = Color.Black, fontSize = if (name == "Accounts") 10.5.sp else 11.sp, lineHeight = 14.sp,
+                                    fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            }
+                        } else Icon(icon, contentDescription = name, tint = Muted, modifier = Modifier.size(24.dp))
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeScreen(
+    items: List<Giveaway>, accounts: List<AccountSummary>, claimedCount: Int,
+    onNavigate: (String) -> Unit, onOffer: (Giveaway) -> Unit,
+) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item {
+            Surface(color = Panel, shape = RoundedCornerShape(24.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+                Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("PLAY MORE. MISS NOTHING.", color = SheetMuted, fontSize = 10.sp, fontWeight = FontWeight.Medium, letterSpacing = 2.sp, maxLines = 1, softWrap = false)
+                    Text("Your gaming hub", color = Ink, fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp)
+                    Text("Free games, your accounts, and your library — together in one place.", color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
+                }
+            }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                HomeStatCard("${items.size}", "live offers", Modifier.weight(1f)) { onNavigate("Free") }
+                HomeStatCard("$claimedCount", "in library", Modifier.weight(1f)) { onNavigate("Library") }
+                HomeStatCard("${accounts.size}", "accounts", Modifier.weight(1f)) { onNavigate("Accounts") }
+            }
+        }
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Free now", color = Ink, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                TextButton(onClick = { onNavigate("Free") }) { Text("See all", color = Muted) }
+            }
+        }
+        if (items.isEmpty()) item { EmptyCard("Offers are loading", "Your home feed will fill with current free games and deals.") }
+        items(items.take(5), key = { "home-${it.id}" }) { item ->
+            Surface(color = SurfaceWhite, shape = RoundedCornerShape(20.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border),
+                modifier = Modifier.fillMaxWidth().clickable { onOffer(item) }) {
+                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CoverImage(item, Modifier.size(72.dp).clip(RoundedCornerShape(14.dp)))
+                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                        Text(item.title, color = Ink, fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Text(item.platforms.ifBlank { item.source }, color = Muted, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1, softWrap = false)
+                    }
+                    Icon(Icons.Filled.ChevronRight, null, tint = Muted)
+                }
+            }
+        }
+        item {
+            Surface(color = Panel, shape = RoundedCornerShape(20.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+                Row(Modifier.fillMaxWidth().clickable { onNavigate("Accounts") }.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Security, null, tint = Ink)
+                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                        Text("Account safety", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Keep logins and authenticator codes together.", color = Muted, fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    }
+                    Icon(Icons.Filled.ChevronRight, null, tint = Muted)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeStatCard(value: String, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Surface(modifier.clickable(onClick = onClick), color = SurfaceWhite, shape = RoundedCornerShape(18.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(value, color = Ink, fontSize = 22.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold)
+            Text(label, color = Muted, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, softWrap = false)
+        }
+    }
+}
+
+@Composable
+private fun LibraryScreen(claimedItems: List<Giveaway>, savedItems: List<Giveaway>, onOffer: (Giveaway) -> Unit) {
+    var section by remember { mutableStateOf("Owned") }
+    var query by remember { mutableStateOf("") }
+    val source = if (section == "Owned") claimedItems else savedItems
+    val visible = source.filter { query.isBlank() || it.title.contains(query, true) || it.platforms.contains(query, true) }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Text("Your games", color = Ink, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp)
+            Text("Claimed and saved offers in one place.", color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Owned", "Saved").forEach { label -> FilterChip(selected = section == label, onClick = { section = label }, label = { Text(label) }) }
+            }
+            OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                placeholder = { Text("Search library") }, leadingIcon = { Icon(Icons.Filled.Search, null) }, shape = RoundedCornerShape(16.dp))
+        }
+        if (visible.isEmpty()) item { EmptyCard(if (section == "Owned") "Your library is ready" else "Nothing saved yet", if (section == "Owned") "Offers you manually confirm as claimed will appear here." else "Save a game or deal from Free to keep it close.") }
+        items(visible, key = { "library-${section}-${it.id}" }) { item ->
+            Surface(color = SurfaceWhite, shape = RoundedCornerShape(20.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border),
+                modifier = Modifier.fillMaxWidth().clickable { onOffer(item) }) {
+                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CoverImage(item, Modifier.size(72.dp).clip(RoundedCornerShape(14.dp)))
+                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                        Text(item.title, color = Ink, fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Text("${item.platforms.ifBlank { item.source }} · ${item.worth}", color = Muted, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1, softWrap = false)
+                    }
+                    Icon(Icons.Filled.ChevronRight, null, tint = Muted)
                 }
             }
         }
@@ -591,25 +813,36 @@ private fun FreeScreen(
     PullToRefreshBox(isRefreshing = busy, onRefresh = onRetry, modifier = Modifier.fillMaxSize()) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), color = Panel, border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
-                Column(Modifier.padding(16.dp)) {
-                    Text("CLAIM ONE  ·  ${items.size} OFFERS", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Medium, letterSpacing = 1.sp)
-                    Spacer(Modifier.height(4.dp))
-                    Text(if (bangla) "দারুণ সব অফার,\nএকদম ফ্রি।" else "Find your next\nfree favorite.", color = Color.White, fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(12.dp))
-                    OutlinedTextField(value = search, onValueChange = onSearch, modifier = Modifier.fillMaxWidth(), singleLine = true,
-                        placeholder = { Text(if (bangla) "ফ্রি অফার খুঁজুন" else "Search offers") }, leadingIcon = { Icon(Icons.Filled.Search, null) }, shape = RoundedCornerShape(14.dp),
-                        colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = Color.Black, focusedContainerColor = Color.Black,
-                            unfocusedBorderColor = Border, focusedBorderColor = Color.White, unfocusedTextColor = Color.White, focusedTextColor = Color.White,
-                            unfocusedPlaceholderColor = Muted, focusedPlaceholderColor = Muted, cursorColor = Color.White))
+            Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = Panel, border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+                Column(Modifier.padding(horizontal = 18.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("FREE DROPS", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Medium, letterSpacing = 1.8.sp,
+                            modifier = Modifier.weight(1f), maxLines = 1, softWrap = false)
+                        Surface(color = SurfaceWhite, shape = RoundedCornerShape(50), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+                            Text("${items.size}", color = Ink, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp), maxLines = 1, softWrap = false)
+                        }
+                    }
+                    Text(if (bangla) "দারুণ সব অফার, একদম ফ্রি।" else "Find your next free favorite.", color = Ink,
+                        fontSize = 25.sp, lineHeight = 31.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.45).sp,
+                        maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    OutlinedTextField(value = search, onValueChange = onSearch, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), singleLine = true,
+                        placeholder = { Text(if (bangla) "ফ্রি অফার খুঁজুন" else "Search offers", color = Muted) },
+                        leadingIcon = { Icon(Icons.Filled.Search, null, tint = Muted) }, shape = RoundedCornerShape(16.dp),
+                        colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = SurfaceWhite, focusedContainerColor = SurfaceWhite,
+                            unfocusedBorderColor = Border, focusedBorderColor = Color.White, unfocusedTextColor = Ink, focusedTextColor = Ink,
+                            unfocusedPlaceholderColor = Muted, focusedPlaceholderColor = Muted, cursorColor = Ink))
                 }
             }
         }
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Browse", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = Ink, modifier = Modifier.weight(1f))
+            Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Browse", fontSize = 20.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold, color = Ink)
+                    Text("${filtered.size} visible", color = Muted, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, softWrap = false)
+                }
                 Box {
-                    TextButton(onClick = { sortMenu = true }) { Icon(Icons.Filled.Sort, null); Text(sort) }
+                    TextButton(onClick = { sortMenu = true }, modifier = Modifier.heightIn(min = 48.dp)) { Icon(Icons.Filled.Sort, null); Spacer(Modifier.width(4.dp)); Text(sort, maxLines = 1, softWrap = false) }
                     DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
                         listOf("Featured", "Ending soon", "Value", "Newest", "Unclaimed").forEach { value ->
                             DropdownMenuItem(text = { Text(value) }, onClick = { onSort(value); sortMenu = false })
@@ -640,11 +873,16 @@ private fun FreeScreen(
 }
 
 @Composable private fun SkeletonCard() {
-    Surface(shape = RoundedCornerShape(18.dp), color = SurfaceWhite, border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
-        Column(Modifier.padding(16.dp)) {
-            Box(Modifier.fillMaxWidth().height(160.dp).clip(RoundedCornerShape(12.dp)).background(Color(0xFF111111)))
-            Spacer(Modifier.height(12.dp)); Box(Modifier.fillMaxWidth(.7f).height(18.dp).clip(CircleShape).background(Color(0xFF1A1A1A)))
-            Spacer(Modifier.height(9.dp)); Box(Modifier.fillMaxWidth(.42f).height(14.dp).clip(CircleShape).background(Color(0xFF1A1A1A)))
+    Surface(shape = RoundedCornerShape(24.dp), color = SurfaceWhite, border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp)).background(Panel))
+            Box(Modifier.fillMaxWidth(.68f).height(18.dp).clip(CircleShape).background(Border))
+            Box(Modifier.fillMaxWidth(.42f).height(14.dp).clip(CircleShape).background(Border))
+            Spacer(Modifier.height(4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.size(width = 88.dp, height = 30.dp).clip(CircleShape).background(Panel))
+                Box(Modifier.size(width = 72.dp, height = 30.dp).clip(CircleShape).background(Panel))
+            }
         }
     }
 }
@@ -653,48 +891,54 @@ private fun FreeScreen(
     item: Giveaway, claimed: Boolean, saved: Boolean, onOpen: () -> Unit, onClaim: () -> Unit,
     onSave: () -> Unit, onClaimed: () -> Unit, onCopyCode: () -> Unit,
 ) {
-    Surface(shape = RoundedCornerShape(18.dp), color = SurfaceWhite, border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
-        Column(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(12.dp)) {
-            CoverImage(item, Modifier.fillMaxWidth().height(184.dp).clip(RoundedCornerShape(12.dp)))
+    Surface(shape = RoundedCornerShape(24.dp), color = SurfaceWhite, border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+        Column(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(16.dp)) {
+            CoverImage(item, Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp)))
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.Top) {
                 Column(Modifier.weight(1f)) {
-                    Text(item.title, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, lineHeight = 26.sp)
-                    Text(item.platforms.ifBlank { "Platform not listed" }, color = Muted, fontSize = 12.sp, lineHeight = 16.sp)
+                    Text(item.title, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, lineHeight = 22.sp,
+                        letterSpacing = (-0.25).sp, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Text(item.platforms.ifBlank { "Platform not listed" }, color = Muted, fontSize = 13.sp, lineHeight = 18.sp,
+                        maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 }
-                IconButton(onClick = onSave) { Icon(if (saved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder, "Save offer", tint = if (saved) Color.White else Muted) }
+                IconButton(onClick = onSave, modifier = Modifier.size(44.dp)) { Icon(if (saved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder, "Save offer", tint = if (saved) Color.White else Muted) }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-                OfferTag(item.displayType())
-                OfferTag(item.source.ifBlank { "Public source" })
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                OfferTag(item.displayType(), Modifier.weight(1f, false).widthIn(max = 112.dp))
+                OfferTag(item.source.ifBlank { "Public source" }, Modifier.weight(1f, false).widthIn(max = 96.dp))
                 Spacer(Modifier.weight(1f))
-                Text(item.currentPriceLabel(), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                item.previousPriceLabel().takeIf { it.isNotBlank() && item.currentPriceLabel() != "FREE" }?.let { Text("· was $it", color = Muted, fontSize = 12.sp) }
-                if (item.currentPriceLabel() == "FREE" && item.worth.isNotBlank() && item.worth != "N/A" && item.worth != "Free") Text("· ${item.worth}", color = Muted, fontSize = 12.sp)
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(item.currentPriceLabel(), color = Ink, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                    if (item.currentPriceLabel() == "FREE" && item.worth.isNotBlank() && item.worth != "N/A" && item.worth != "Free")
+                        Text(item.worth, color = Muted, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, softWrap = false)
+                }
             }
             Spacer(Modifier.height(8.dp))
-            Text(item.description.ifBlank { "Public offer details are available on the store page." }, color = Muted, fontSize = 15.sp, lineHeight = 22.sp)
-            Spacer(Modifier.height(8.dp))
-            Text(item.expiryLabel(), color = Muted, fontSize = 12.sp, lineHeight = 16.sp)
+            Text(item.description.ifBlank { "Public offer details are available on the store page." }, color = Muted, fontSize = 14.sp, lineHeight = 20.sp,
+                maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text(item.expiryLabel(), color = Muted, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 6.dp))
             if (item.code.isNotBlank()) {
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(item.code, color = Color.White, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                    OutlinedButton(onClick = onCopyCode, modifier = Modifier.heightIn(min = 48.dp)) { Icon(Icons.Filled.ContentCopy, null); Text("Copy code") }
+                    Text(item.code, color = Ink, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontSize = 15.sp,
+                        modifier = Modifier.weight(1f), maxLines = 1, softWrap = false)
+                    OutlinedButton(onClick = onCopyCode, modifier = Modifier.height(48.dp), shape = RoundedCornerShape(16.dp)) { Icon(Icons.Filled.ContentCopy, null); Text("Copy code") }
                 }
             }
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (claimed) Text("CLAIMED", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                else TextButton(onClick = onClaimed, modifier = Modifier.heightIn(min = 48.dp)) { Text("Mark claimed") }
+                if (claimed) Text("ALREADY IN LIBRARY", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+                else TextButton(onClick = onClaimed, modifier = Modifier.height(48.dp)) { Text("Mark claimed", maxLines = 1, softWrap = false) }
                 Spacer(Modifier.weight(1f))
-                Button(onClick = onClaim, modifier = Modifier.heightIn(min = 52.dp), shape = RoundedCornerShape(12.dp)) { Text("Claim") }
+                Button(onClick = onClaim, modifier = Modifier.height(48.dp), shape = RoundedCornerShape(16.dp)) { Text("Claim", maxLines = 1, softWrap = false) }
             }
         }
     }
 }
 
-@Composable private fun OfferTag(text: String) {
-    Surface(color = Panel, shape = RoundedCornerShape(50), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
-        Text(text, color = Muted, fontSize = 11.sp, lineHeight = 15.sp, modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp), maxLines = 1)
+@Composable private fun OfferTag(text: String, modifier: Modifier = Modifier) {
+    Surface(modifier, color = Panel, shape = RoundedCornerShape(50), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+        Text(text, color = Muted, fontSize = 11.sp, lineHeight = 15.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
 }
 
@@ -704,7 +948,15 @@ private fun FreeScreen(
     val context = LocalContext.current
     val painter = rememberAsyncImagePainter(
         model = ImageRequest.Builder(context).data(source).memoryCacheKey("${source.orEmpty()}-$retry")
-            .diskCacheKey(source).crossfade(true).build(),
+            .diskCacheKey(source).crossfade(300).build(),
+    )
+    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "cover-shimmer")
+    val shimmer by transition.animateFloat(
+        initialValue = 0f, targetValue = 1f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(1100, easing = androidx.compose.animation.core.LinearEasing),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Restart,
+        ), label = "cover-shimmer-offset",
     )
     LaunchedEffect(painter.state, source) {
         if (painter.state is AsyncImagePainter.State.Error && BuildConfig.DEBUG) {
@@ -712,16 +964,21 @@ private fun FreeScreen(
         }
     }
     Box(modifier.background(Panel), contentAlignment = Alignment.Center) {
-        if (source != null && painter.state is AsyncImagePainter.State.Success) {
-            androidx.compose.foundation.Image(painter, contentDescription = item.title, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        } else {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(item.title.split(Regex("\\s+")).take(2).mapNotNull { it.firstOrNull()?.uppercaseChar() }.joinToString("").ifBlank { "FV" },
-                    color = Muted, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
-                Text(if (source == null) "Image unavailable" else "Loading cover", color = Dim, fontSize = 11.sp)
-            }
-            if (painter.state is AsyncImagePainter.State.Error) {
-                IconButton(onClick = { retry++ }, modifier = Modifier.align(Alignment.TopEnd)) { Icon(Icons.Filled.Refresh, "Retry image", tint = Color.White) }
+        when {
+            source != null && painter.state is AsyncImagePainter.State.Success -> androidx.compose.foundation.Image(
+                painter, contentDescription = item.title, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            source != null && painter.state !is AsyncImagePainter.State.Error -> Box(
+                Modifier.fillMaxSize().background(Brush.horizontalGradient(
+                    colors = listOf(Color(0xFF111111), Color(0xFF202020), Color(0xFF111111)),
+                    startX = -480f + 960f * shimmer, endX = -180f + 960f * shimmer,
+                )),
+            )
+            else -> {
+                Text(item.title.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?", color = Muted, fontSize = 30.sp,
+                    fontWeight = FontWeight.Medium, modifier = Modifier.align(Alignment.Center))
+                IconButton(onClick = { retry++ }, modifier = Modifier.align(Alignment.TopEnd).size(44.dp)) {
+                    Icon(Icons.Filled.Refresh, "Retry image", tint = Muted)
+                }
             }
         }
     }
@@ -809,6 +1066,15 @@ private fun copyText(context: Context, text: String) {
     manager.setPrimaryClip(ClipData.newPlainText("Claim One", text))
 }
 
+private fun copySensitive(context: Context, text: String) {
+    if (text.isBlank()) return
+    val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    manager.setPrimaryClip(ClipData.newPlainText("Claim One", text))
+    Handler(Looper.getMainLooper()).postDelayed({
+        if (manager.primaryClip?.getItemAt(0)?.text?.toString() == text) manager.setPrimaryClip(ClipData.newPlainText("", ""))
+    }, 30_000)
+}
+
 private fun copyTotp(context: Context, account: AccountSummary, clipboard: androidx.compose.ui.platform.ClipboardManager, onMessage: (String) -> Unit) {
     runCatching { NativeVault.totp(account.id) }.onSuccess { code ->
         clipboard.setText(androidx.compose.ui.text.AnnotatedString(code.code))
@@ -828,12 +1094,12 @@ private fun shareOffer(context: Context, item: Giveaway) {
 }
 
 @Composable private fun EmptyCard(title: String, body: String, onRetry: (() -> Unit)? = null) {
-    Surface(color = SurfaceWhite, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth(), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+    Surface(color = SurfaceWhite, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth(), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
         Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(Icons.Filled.SearchOff, null, tint = Muted, modifier = Modifier.size(28.dp))
             Spacer(Modifier.height(8.dp))
-            Text(title, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, lineHeight = 26.sp)
-            Text(body, color = Muted, fontSize = 15.sp, lineHeight = 22.sp)
+            Text(title, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, lineHeight = 26.sp, letterSpacing = (-0.5).sp)
+            Text(body, color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
             if (onRetry != null) { Spacer(Modifier.height(8.dp)); OutlinedButton(onClick = onRetry, modifier = Modifier.heightIn(min = 48.dp)) { Icon(Icons.Filled.Refresh, null); Text("Retry") } }
         }
     }
@@ -842,30 +1108,35 @@ private fun shareOffer(context: Context, item: Giveaway) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ClaimDialog(item: Giveaway, accounts: List<AccountSummary>, preferredAccountId: String?, onDismiss: () -> Unit, onOpen: (Giveaway, AccountSummary?) -> Unit) {
-    var chosen by remember(item.id, preferredAccountId) { mutableStateOf(accounts.firstOrNull { it.id == preferredAccountId }) }
     var expanded by remember { mutableStateOf(false) }
     val matching = accounts.filter { account -> item.platforms.contains(account.account_type, true) ||
-        (item.platforms.contains("PC", true) && account.account_type in listOf("Steam", "Epic", "GOG", "Ubisoft", "EA")) }
+        (item.platforms.contains("PC", true) && account.account_type in listOf("Steam", "Epic", "GOG", "Ubisoft", "EA", "Prime Gaming")) }
+    var chosen by remember(item.id, preferredAccountId, matching) {
+        mutableStateOf(matching.firstOrNull { it.id == preferredAccountId } ?: matching.firstOrNull())
+    }
     AlertDialog(onDismissRequest = onDismiss, title = { Text("Ready to claim?") },
         text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(item.title, fontWeight = FontWeight.SemiBold)
-            Text("Claim One will open the provider's page in your system browser. Sign in there if needed; the browser may keep your official session.", color = Muted, fontSize = 13.sp)
+            Text("Choose the linked account first. Claim One opens the official provider page; it never submits credentials or handles CAPTCHA.", color = Muted, fontSize = 13.sp)
             if (matching.isNotEmpty()) {
                 ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
-                    OutlinedTextField(value = chosen?.let { "${it.account_type} · ${it.username}" } ?: "Choose linked account", onValueChange = {}, readOnly = true,
+                    OutlinedTextField(value = chosen?.let { "${it.account_type} · ${maskUsername(it.username)}" } ?: "Choose linked account", onValueChange = {}, readOnly = true,
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) }, modifier = Modifier.menuAnchor().fillMaxWidth())
                     ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                        matching.forEach { account -> DropdownMenuItem(text = { Text("${account.account_type} · ${account.username}") }, onClick = { chosen = account; expanded = false }) }
+                        matching.forEach { account -> DropdownMenuItem(text = { Text("${account.account_type} · ${maskUsername(account.username)}") }, onClick = { chosen = account; expanded = false }) }
                     }
                 }
-                Text("If an authenticator is configured, its code is copied and cleared after 30 seconds.", color = Muted, fontSize = 11.sp)
-            } else Text("No matching linked account. You can still open the official claim page.", color = Muted, fontSize = 12.sp)
+                Text(if (chosen?.logged_in == true) "Login status was confirmed by you." else "You'll sign in on the official page before returning here to confirm the claim.", color = Muted, fontSize = 12.sp)
+                if (chosen?.has_totp == true) Text("Your authenticator code will be copied and cleared after 30 seconds.", color = Muted, fontSize = 12.sp)
+            } else Text("No matching linked account yet. Add the provider account before claiming.", color = Muted, fontSize = 13.sp)
             Surface(color = Panel, shape = RoundedCornerShape(12.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
-                Text("At checkout, continue only if the total is ${'$'}0.00 / FREE. Stop if any amount is shown. CAPTCHA or expired session? Complete sign-in manually in the official browser.",
+                Text("At checkout, continue only if the total is ${'$'}0.00 / FREE. Stop if any amount is shown. CAPTCHA or expired session? Complete sign-in manually on the provider page.",
                     color = Muted, fontSize = 12.sp, modifier = Modifier.padding(12.dp))
             }
-            Text("Claim One cannot read or submit the checkout page. You confirm the result after returning.", color = Muted, fontSize = 11.sp)
-        } }, confirmButton = { Button(onClick = { onOpen(item, chosen) }) { Text("Claim · open official page") } }, dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
+            Text("You confirm the result after returning. No claim is automated.", color = Muted, fontSize = 11.sp)
+        } }, confirmButton = {
+            Button(onClick = { onOpen(item, chosen) }, enabled = chosen != null) { Text(if (chosen?.logged_in == true) "Claim · official page" else "Login first") }
+        }, dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
 }
 
 @Composable
@@ -898,176 +1169,410 @@ private fun VaultHealthCard(accounts: List<AccountSummary>) {
     val recoveryCoverage = accounts.count { it.backup_code_count > 0 }.toFloat() / count
     val passkeyCoverage = accounts.count { it.passkey_enabled }.toFloat() / count
     val score = if (accounts.isEmpty()) 25 else (25 + authenticatorCoverage * 35 + recoveryCoverage * 30 + passkeyCoverage * 10).toInt()
-    Surface(color = Panel, shape = RoundedCornerShape(18.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
-        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+    Surface(color = Panel, shape = RoundedCornerShape(24.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+        Row(Modifier.fillMaxWidth().padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(54.dp).clip(CircleShape).background(SurfaceWhite), contentAlignment = Alignment.Center) { Text("$score", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 19.sp) }
             Column(Modifier.weight(1f).padding(start = 13.dp)) {
-                Text("Vault health", color = Ink, fontWeight = FontWeight.Bold)
-                Text(if (accounts.isEmpty()) "Add accounts, authenticator keys, and recovery codes to improve coverage." else "${accounts.count { it.has_totp }} with TOTP · ${accounts.count { it.backup_code_count > 0 }} with recovery codes", color = Muted, fontSize = 11.sp)
+                Text("Vault health", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, lineHeight = 22.sp)
+                Text(if (accounts.isEmpty()) "Add accounts, authenticator keys, and recovery codes to improve coverage." else "${accounts.count { it.has_totp }} with TOTP · ${accounts.count { it.backup_code_count > 0 }} with recovery codes", color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
             }
             Icon(Icons.Filled.Shield, null, tint = Blue)
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ProtectionPromptSheet(onDismiss: () -> Unit, onSkip: () -> Unit, onEnable: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Panel, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        tonalElevation = 0.dp, dragHandle = { SheetDragHandle() }) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Protect your accounts?", color = Ink, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp)
+            Text(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) "Optional: require your device PIN or strong biometrics to open the encrypted vault."
+                else "Optional: require strong biometrics to open the encrypted vault.", color = SheetMuted, fontSize = 14.sp, lineHeight = 20.sp)
+            Button(onClick = onEnable, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp), shape = RoundedCornerShape(18.dp)) {
+                Icon(Icons.Filled.Fingerprint, null); Spacer(Modifier.width(8.dp)); Text("Enable device lock")
+            }
+            TextButton(onClick = onSkip, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Skip for now", color = Muted) }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LoginFlowSheet(
+    account: AccountSummary, onDismiss: () -> Unit, onOpenProvider: () -> Unit,
+    onCopyEmail: () -> Unit, onCopyPassword: () -> Unit, onCopyCode: () -> Unit, onConfirmLogin: () -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Panel, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        tonalElevation = 0.dp, dragHandle = { SheetDragHandle() }) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Login to ${account.account_type}", color = Ink, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp,
+                maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text("Continue on the official sign-in page. Its browser profile keeps your session; Claim One never reads cookies or submits the form.",
+                color = SheetMuted, fontSize = 14.sp, lineHeight = 20.sp)
+            Button(onClick = onOpenProvider, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp), shape = RoundedCornerShape(18.dp)) {
+                Icon(Icons.Filled.OpenInBrowser, null); Spacer(Modifier.width(8.dp)); Text("Open official sign-in", maxLines = 1, softWrap = false)
+            }
+            CredentialAction(1, "Copy email or username", onCopyEmail)
+            CredentialAction(2, "Copy password", onCopyPassword, enabled = account.has_password)
+            CredentialAction(3, "Copy authenticator code", onCopyCode, enabled = account.has_totp)
+            Text("Paste each item yourself. Never share a code with anyone. CAPTCHA and any sign-in prompts stay with the provider.", color = SheetMuted, fontSize = 12.sp, lineHeight = 18.sp)
+            Button(onClick = onConfirmLogin, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp), shape = RoundedCornerShape(18.dp)) {
+                Text("I signed in · confirm status", maxLines = 1, softWrap = false)
+            }
+            TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)) { Text("Not now", color = Muted) }
+        }
+    }
+}
+
+@Composable
+private fun CredentialAction(step: Int, label: String, onClick: () -> Unit, enabled: Boolean = true) {
+    Surface(color = SurfaceWhite, shape = RoundedCornerShape(18.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(enabled = enabled, onClick = onClick)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(28.dp).clip(CircleShape).background(Color(0xFF1F1F1F)), contentAlignment = Alignment.Center) {
+                Text(step.toString(), color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            }
+            Text(label, color = if (enabled) Ink else Dim, fontSize = 15.sp, lineHeight = 20.sp, modifier = Modifier.weight(1f).padding(start = 12.dp),
+                maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Icon(Icons.Filled.ContentCopy, null, tint = if (enabled) Muted else Dim)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AccountsScreen(
-    accounts: List<AccountSummary>, returnedProvider: String?, onProviderReturnedConsumed: () -> Unit,
-    onProviderLogin: (ProviderTemplate) -> Unit, onCreate: (AccountSecret) -> Unit, onDelete: (AccountSummary) -> Unit,
-    onOpen: (String) -> Unit, onClaimFree: (AccountSummary) -> Unit, onCopyTotp: (AccountSummary) -> Unit,
-    onScanTotp: ((String) -> Unit) -> Unit, onEnableBiometric: (String) -> Unit,
+    accounts: List<AccountSummary>, onLoginAnywhere: (String) -> Unit, onMyCodes: () -> Unit,
+    onCreate: (AccountSecret) -> Unit, onDelete: (AccountSummary) -> Unit,
+    onOpen: (String) -> Unit, onLogin: (AccountSummary) -> Unit, onClaimFree: (AccountSummary) -> Unit,
+    onCopyTotp: (AccountSummary) -> Unit, onScanTotp: ((String) -> Unit) -> Unit,
 ) {
     var showAdd by remember { mutableStateOf(false) }
-    var showBiometric by remember { mutableStateOf(false) }
+    var showLoginAnywhere by remember { mutableStateOf(false) }
     var providerSearch by remember { mutableStateOf("") }
     var editAccount by remember { mutableStateOf<AccountSummary?>(null) }
     var editorProvider by remember { mutableStateOf<ProviderTemplate?>(null) }
-    LaunchedEffect(returnedProvider) {
-        returnedProvider?.let { providerTemplate(it)?.let { provider -> editorProvider = provider }; onProviderReturnedConsumed() }
+    var deferredProvider by remember { mutableStateOf<ProviderTemplate?>(null) }
+    LaunchedEffect(showAdd, deferredProvider) {
+        if (!showAdd && deferredProvider != null) {
+            delay(250)
+            editorProvider = deferredProvider
+            deferredProvider = null
+        }
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { VaultHealthCard(accounts) }
         item {
-            SectionIntro("Accounts", "Choose a provider. Sign in on its official page, then save the account label and status here.")
-            Button(onClick = { providerSearch = ""; showAdd = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = RoundedCornerShape(14.dp)) {
-                Icon(Icons.Filled.Add, null); Spacer(Modifier.width(8.dp)); Text("Add account")
-            }
-            OutlinedButton(onClick = { showBiometric = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(14.dp)) {
-                Icon(Icons.Filled.Fingerprint, null); Spacer(Modifier.width(8.dp)); Text("Enable biometric unlock")
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { providerSearch = ""; showAdd = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), shape = RoundedCornerShape(24.dp)) {
+                    Icon(Icons.Filled.Add, null); Spacer(Modifier.width(8.dp)); Text("Add account")
+                }
+                OutlinedButton(onClick = { showLoginAnywhere = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(24.dp)) {
+                    Icon(Icons.Filled.QrCode2, null); Spacer(Modifier.width(8.dp)); Text("Login Anywhere")
+                }
             }
         }
-        if (accounts.isEmpty()) item { EmptyCard("No accounts yet", "Your providers will appear here after you return from official sign-in and save an account label.") }
+        if (accounts.isNotEmpty()) item { Text("Your accounts", color = Ink, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold) }
+        if (accounts.isEmpty()) item { EmptyCard("No accounts yet", "Add a provider account to keep your login and authenticator together.") }
         items(accounts, key = { it.id }) { account ->
-            AccountCard(account, onOpen = { onOpen(account.account_type) }, onClaim = { onClaimFree(account) },
+            AccountCard(account, onLogin = { onLogin(account) }, onClaim = { onClaimFree(account) },
                 onCopyTotp = { onCopyTotp(account) }, onEdit = { editAccount = account; editorProvider = providerTemplate(account.account_type) },
                 onDelete = { onDelete(account) })
         }
     }
+    if (showLoginAnywhere) LoginAnywhereSheet(
+        onDismiss = { showLoginAnywhere = false },
+        onOpenProvider = { providerName -> onLoginAnywhere(providerName) },
+        onMyCodes = { showLoginAnywhere = false; onMyCodes() },
+    )
     if (showAdd) {
-        val filteredProviders = PROVIDERS.filter { it.name.contains(providerSearch, true) }
-        AlertDialog(onDismissRequest = { showAdd = false }, title = { Text("Add an account") }, text = {
-            Column {
-                Text("Select a provider. Sign-in opens in a system Custom Tab; Claim One never receives the password.", color = Muted, fontSize = 15.sp, lineHeight = 22.sp)
-                Spacer(Modifier.height(12.dp))
-                OutlinedTextField(providerSearch, { providerSearch = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
-                    placeholder = { Text("Search providers") }, leadingIcon = { Icon(Icons.Filled.Search, null) })
-                LazyColumn(Modifier.heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val filteredProviders = ACCOUNT_PROVIDERS.filter { it.name.contains(providerSearch, true) }
+        ModalBottomSheet(
+            onDismissRequest = { showAdd = false }, containerColor = Panel,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), tonalElevation = 0.dp,
+            dragHandle = { SheetDragHandle() },
+        ) {
+            Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Add account", color = Ink, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp)
+                Text("Sign in securely. Your password stays encrypted in this vault.", color = SheetMuted, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 2)
+                OutlinedTextField(
+                    value = providerSearch, onValueChange = { providerSearch = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                    placeholder = { Text("Search platforms", fontSize = 15.sp, color = SheetMuted) }, leadingIcon = { Icon(Icons.Filled.Search, null, tint = SheetMuted) },
+                    shape = RoundedCornerShape(16.dp), colors = TextFieldDefaults.colors(focusedContainerColor = SurfaceWhite, unfocusedContainerColor = SurfaceWhite,
+                        disabledContainerColor = SurfaceWhite, focusedIndicatorColor = Border, unfocusedIndicatorColor = Border, focusedTextColor = Ink, unfocusedTextColor = Ink),
+                )
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 400.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(filteredProviders, key = { it.name }) { provider ->
-                        ProviderTile(provider, Modifier.fillMaxWidth().clickable { showAdd = false; onProviderLogin(provider) })
+                        ProviderTile(provider, Modifier.fillMaxWidth().clickable {
+                            showAdd = false
+                            editAccount = null
+                            deferredProvider = provider
+                        })
                     }
                 }
+                TextButton(onClick = { showAdd = false }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(24.dp)) {
+                    Text("Cancel", color = Muted, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                }
             }
-        }, confirmButton = { TextButton(onClick = { showAdd = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") } })
+        }
     }
-    val provider = editorProvider
-    if (provider != null) {
+    editorProvider?.let { provider ->
         AccountEditor(provider, editAccount, onDismiss = { editorProvider = null; editAccount = null }, onScanTotp = onScanTotp, onSave = {
             onCreate(it); editorProvider = null; editAccount = null
         })
     }
-    if (showBiometric) PasswordDialog("Enable biometric unlock", "Enter your master password once to bind it to this device's biometric key.", onDismiss = { showBiometric = false }, onConfirm = { onEnableBiometric(it); showBiometric = false })
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LoginAnywhereSheet(onDismiss: () -> Unit, onOpenProvider: (String) -> Unit, onMyCodes: () -> Unit) {
+    var selectedProvider by remember { mutableStateOf(ACCOUNT_PROVIDERS.firstOrNull()?.name ?: "Steam") }
+    var providerMenu by remember { mutableStateOf(false) }
+    var deviceCode by remember { mutableStateOf("") }
+    val provider = providerTemplate(selectedProvider)
+    val loginUrl = provider?.loginUrl.orEmpty()
+    val qrBitmap = remember(loginUrl) {
+        if (loginUrl.isBlank()) null else runCatching {
+            val matrix = com.google.zxing.MultiFormatWriter().encode(loginUrl, com.google.zxing.BarcodeFormat.QR_CODE, 480, 480)
+            android.graphics.Bitmap.createBitmap(480, 480, android.graphics.Bitmap.Config.ARGB_8888).also { bitmap ->
+                for (x in 0 until 480) for (y in 0 until 480) bitmap.setPixel(x, y, if (matrix[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
+            }
+        }.getOrNull()
+    }
+    val context = LocalContext.current
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Panel, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        tonalElevation = 0.dp, dragHandle = { SheetDragHandle() }) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Login Anywhere", color = Ink, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold)
+            Text("Choose a provider. The QR opens only its official sign-in page on another device; complete sign-in there.", color = SheetMuted, fontSize = 14.sp, lineHeight = 20.sp)
+            ExposedDropdownMenuBox(expanded = providerMenu, onExpandedChange = { providerMenu = it }) {
+                OutlinedTextField(value = selectedProvider, onValueChange = {}, readOnly = true, label = { Text("Provider") },
+                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(providerMenu) }, modifier = Modifier.menuAnchor().fillMaxWidth())
+                ExposedDropdownMenu(expanded = providerMenu, onDismissRequest = { providerMenu = false }) {
+                    ACCOUNT_PROVIDERS.filter { it.loginUrl.isNotBlank() }.forEach { option ->
+                        DropdownMenuItem(text = { Text(option.name) }, onClick = { selectedProvider = option.name; providerMenu = false; deviceCode = "" })
+                    }
+                }
+            }
+            if (qrBitmap != null) {
+                Surface(color = Color.White, shape = RoundedCornerShape(20.dp), modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                    androidx.compose.foundation.Image(qrBitmap.asImageBitmap(), contentDescription = "Official ${provider?.name} sign-in link QR",
+                        modifier = Modifier.size(208.dp).padding(10.dp))
+                }
+                Text("This QR contains a public sign-in URL only—no account, session, password, or login token.", color = SheetMuted, fontSize = 12.sp, lineHeight = 18.sp)
+            } else Text("No official sign-in URL is configured for this provider.", color = Muted, fontSize = 13.sp)
+            OutlinedButton(onClick = { onOpenProvider(selectedProvider) }, enabled = loginUrl.isNotBlank(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(16.dp)) {
+                Icon(Icons.Filled.OpenInBrowser, null); Spacer(Modifier.width(8.dp)); Text("Open official sign-in")
+            }
+            OutlinedTextField(value = deviceCode, onValueChange = { deviceCode = it.take(100) }, modifier = Modifier.fillMaxWidth(),
+                label = { Text("Provider device code (optional)") }, placeholder = { Text("Enter a code shown by the provider") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Characters), shape = RoundedCornerShape(16.dp))
+            OutlinedButton(onClick = { copySensitive(context, deviceCode.trim()); deviceCode = "" }, enabled = deviceCode.isNotBlank(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(16.dp)) {
+                Icon(Icons.Filled.ContentCopy, null); Spacer(Modifier.width(8.dp)); Text("Copy code for provider page")
+            }
+            Text("The code stays on this screen until copied or dismissed. Paste it yourself on the provider's official page; Claim One does not validate or redeem device codes.", color = SheetMuted, fontSize = 12.sp, lineHeight = 18.sp)
+            TextButton(onClick = onMyCodes, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Icon(Icons.Filled.VpnKey, null); Spacer(Modifier.width(8.dp)); Text("My Codes")
+            }
+        }
+    }
+}
+
+@Composable
+private fun SheetDragHandle() {
+    Box(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(width = 36.dp, height = 4.dp).clip(CircleShape).background(Color(0xFF5C5C5C)))
+    }
 }
 
 @Composable private fun ProviderTile(provider: ProviderTemplate, modifier: Modifier = Modifier) {
-    Surface(modifier, color = SurfaceWhite, shape = RoundedCornerShape(14.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
-        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(42.dp).clip(CircleShape).background(Panel), contentAlignment = Alignment.Center) {
-                Text(provider.mark, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+    val subtitle = when (provider.name) {
+        "Steam" -> "Use Steam app authenticator."
+        "Custom" -> "Add a trusted provider account."
+        "Prime Gaming" -> "Sign in with your Amazon account."
+        else -> "Use your official ${provider.name} account."
+    }
+    Surface(modifier.height(72.dp), color = SurfaceWhite, shape = RoundedCornerShape(20.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+        Row(Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(44.dp).clip(CircleShape).background(Color(0xFF1F1F1F)), contentAlignment = Alignment.Center) {
+                Text(provider.mark, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, softWrap = false)
             }
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                Text(provider.name, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 22.sp)
-                Text(if (provider.supportsTotp) "Authenticator supported" else "Authenticator stays in provider app", color = Muted, fontSize = 12.sp, lineHeight = 16.sp)
+                Text(provider.name, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, lineHeight = 22.sp,
+                    letterSpacing = (-0.25).sp, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Text(subtitle, color = SheetMuted, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
-            Icon(Icons.Filled.OpenInNew, "Open official sign-in", tint = Muted)
+            Icon(Icons.Filled.ChevronRight, "Choose ${provider.name}", tint = Muted)
         }
     }
 }
 
 @Composable private fun AccountCard(
-    account: AccountSummary, onOpen: () -> Unit, onClaim: () -> Unit, onCopyTotp: () -> Unit,
+    account: AccountSummary, onLogin: () -> Unit, onClaim: () -> Unit, onCopyTotp: () -> Unit,
     onEdit: () -> Unit, onDelete: () -> Unit,
 ) {
     var code by remember(account.id) { mutableStateOf<TotpCode?>(null) }
+    var menu by remember { mutableStateOf(false) }
     LaunchedEffect(account.id, account.has_totp) {
         if (account.has_totp) while (true) { code = runCatching { NativeVault.totp(account.id) }.getOrNull(); delay(1000) }
     }
-    Surface(color = SurfaceWhite, shape = RoundedCornerShape(18.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
-        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Surface(color = SurfaceWhite, shape = RoundedCornerShape(24.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(44.dp).clip(CircleShape).background(Panel), contentAlignment = Alignment.Center) {
                     Text(providerTemplate(account.account_type)?.mark ?: account.account_type.take(1), color = Color.White, fontWeight = FontWeight.SemiBold)
                 }
                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                    Text(account.account_type, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, lineHeight = 26.sp)
-                    Text(account.username, color = Muted, fontSize = 15.sp, lineHeight = 22.sp)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(Modifier.size(8.dp).clip(CircleShape).background(if (account.logged_in) Color.White else Dim))
-                        Text(if (account.logged_in) "Logged in · confirmed by you" else "Not yet · confirmed by you", color = Muted, fontSize = 12.sp, lineHeight = 16.sp)
+                    Text(account.account_name.ifBlank { account.account_type }, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, lineHeight = 22.sp,
+                        letterSpacing = (-0.25).sp, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Text("${account.account_type} · ${maskUsername(account.username)}", color = Muted, fontSize = 13.sp, lineHeight = 18.sp,
+                        maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Text(if (account.logged_in) "Logged in · confirmed by you" else "Login not confirmed", color = SheetMuted, fontSize = 12.sp, lineHeight = 16.sp)
+                }
+                Box {
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Account options", tint = Muted) }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(text = { Text("Edit account") }, leadingIcon = { Icon(Icons.Filled.Edit, null) }, onClick = { menu = false; onEdit() })
+                        DropdownMenuItem(text = { Text("Delete account") }, leadingIcon = { Icon(Icons.Filled.DeleteOutline, null) }, onClick = { menu = false; onDelete() })
                     }
                 }
             }
-            if (account.notes.isNotBlank()) Text(account.notes, color = Muted, fontSize = 15.sp, lineHeight = 22.sp)
             if (account.has_totp) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(code?.code?.chunked(3)?.joinToString(" ") ?: "··· ···", color = Color.White,
-                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontSize = 26.sp, lineHeight = 32.sp)
-                        Text("Code refreshes in ${code?.seconds_left ?: "—"}s", color = Muted, fontSize = 11.sp, lineHeight = 15.sp)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(code?.code?.chunked(3)?.joinToString(" ") ?: "··· ···", color = Ink,
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontSize = 32.sp, lineHeight = 38.sp,
+                        modifier = Modifier.weight(1f), maxLines = 1, softWrap = false)
+                    OutlinedButton(onClick = onCopyTotp, modifier = Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(16.dp)) {
+                        Icon(Icons.Filled.ContentCopy, null); Spacer(Modifier.width(6.dp)); Text("Copy code", maxLines = 1, softWrap = false)
                     }
-                    OutlinedButton(onClick = onCopyTotp, modifier = Modifier.heightIn(min = 48.dp)) { Icon(Icons.Filled.ContentCopy, null); Text("Copy") }
+                    Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(progress = { ((code?.seconds_left ?: 0L).toFloat() / account.totp_period.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxSize(), color = Ink, trackColor = Border, strokeWidth = 3.dp)
+                        Text("${code?.seconds_left ?: "—"}", color = Muted, fontSize = 11.sp, maxLines = 1)
+                    }
                 }
-            } else Text(if (account.account_type == "Steam") "Steam Guard codes stay in Steam." else "No authenticator key saved", color = Muted, fontSize = 12.sp, lineHeight = 16.sp)
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = onOpen, modifier = Modifier.heightIn(min = 48.dp)) { Icon(Icons.Filled.OpenInNew, null); Text("Open account") }
-                TextButton(onClick = onClaim, modifier = Modifier.heightIn(min = 48.dp)) { Icon(Icons.Filled.CardGiftcard, null); Text("Claim free") }
-                TextButton(onClick = onEdit, modifier = Modifier.heightIn(min = 48.dp)) { Icon(Icons.Filled.Edit, null); Text("Edit") }
-                TextButton(onClick = onDelete, modifier = Modifier.heightIn(min = 48.dp)) { Icon(Icons.Filled.DeleteOutline, null); Text("Delete") }
+            } else Text(if (account.account_type == "Steam") "Use Steam Guard in the Steam app." else "No authenticator key saved.", color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = onLogin, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(16.dp)) {
+                    Icon(Icons.Filled.Login, null); Spacer(Modifier.width(6.dp)); Text("Login", maxLines = 1, softWrap = false)
+                }
+                OutlinedButton(onClick = onClaim, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(16.dp)) {
+                    Icon(Icons.Filled.CardGiftcard, null); Spacer(Modifier.width(6.dp)); Text("Claim free", maxLines = 1, softWrap = false)
+                }
             }
         }
     }
 }
 
+private fun maskUsername(value: String): String {
+    val emailAt = value.indexOf('@')
+    if (emailAt > 0) {
+        val local = value.substring(0, emailAt)
+        val visible = local.take(1)
+        return "$visible${"•".repeat((local.length - 1).coerceIn(3, 8))}${value.substring(emailAt)}"
+    }
+    if (value.length < 3) return "••••"
+    return value.take(1) + "•".repeat((value.length - 1).coerceAtMost(8))
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AccountEditor(
     provider: ProviderTemplate, existing: AccountSummary?, onDismiss: () -> Unit,
     onScanTotp: ((String) -> Unit) -> Unit, onSave: (AccountSecret) -> Unit,
 ) {
     var username by remember(existing?.id, provider.name) { mutableStateOf(existing?.username.orEmpty()) }
+    var accountName by remember(existing?.id, provider.name) { mutableStateOf(existing?.account_name.orEmpty()) }
+    var nameEdited by remember(existing?.id, provider.name) { mutableStateOf(existing != null) }
+    var password by remember(existing?.id, provider.name) { mutableStateOf("") }
     var totp by remember(existing?.id, provider.name) { mutableStateOf("") }
-    var backup by remember(existing?.id, provider.name) { mutableStateOf("") }
-    var notes by remember(existing?.id, provider.name) { mutableStateOf(existing?.notes.orEmpty()) }
-    var passkey by remember(existing?.id, provider.name) { mutableStateOf(existing?.passkey_enabled ?: false) }
-    var loggedIn by remember(existing?.id, provider.name) { mutableStateOf(existing?.logged_in ?: false) }
-    var clearTotp by remember { mutableStateOf(false) }
-    var clearCodes by remember { mutableStateOf(false) }
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(if (existing == null) "Save ${provider.name}" else "Edit ${provider.name}") }, text = {
-        Column(Modifier.heightIn(max = 540.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            ProviderTile(provider)
-            Text("Sign-in happened on the provider's official page. Choose the status you want to record; Claim One cannot verify the browser session.", color = Muted, fontSize = 12.sp, lineHeight = 16.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = loggedIn, onClick = { loggedIn = true }, label = { Text("Logged in") })
-                FilterChip(selected = !loggedIn, onClick = { loggedIn = false }, label = { Text("Not yet") })
-            }
-            OutlinedTextField(username, { username = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Account label (username/email)") }, singleLine = true)
-            if (provider.supportsTotp) {
-                OutlinedTextField(totp, { totp = it }, modifier = Modifier.fillMaxWidth(), label = { Text(if (existing?.has_totp == true) "New TOTP key/URI (blank keeps current)" else "TOTP key or otpauth:// URI") }, singleLine = true)
-                TextButton(onClick = { onScanTotp { scanned -> totp = scanned } }, modifier = Modifier.heightIn(min = 48.dp)) { Icon(Icons.Filled.QrCodeScanner, null); Text("Scan authenticator QR") }
-                if (existing?.has_totp == true) Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(clearTotp, { clearTotp = it }); Text("Remove saved authenticator key", color = Muted, fontSize = 12.sp)
+    var totpError by remember(existing?.id, provider.name) { mutableStateOf(false) }
+    var advanced by remember(existing?.id, provider.name) { mutableStateOf(false) }
+    var algorithm by remember(existing?.id, provider.name) { mutableStateOf(existing?.totp_algorithm ?: "SHA1") }
+    var digits by remember(existing?.id, provider.name) { mutableStateOf((existing?.totp_digits ?: 6).toString()) }
+    var period by remember(existing?.id, provider.name) { mutableStateOf((existing?.totp_period ?: 30L).toString()) }
+    var algorithmMenu by remember { mutableStateOf(false) }
+    val supportsAuthenticator = provider.name != "Steam"
+    val suggestedName = if (username.isBlank()) provider.name else "${provider.name} · ${username.trim()}"
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Panel, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        tonalElevation = 0.dp, dragHandle = { SheetDragHandle() }) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(if (existing == null) "Add ${provider.name}" else "Edit account", color = Ink, fontSize = 24.sp, lineHeight = 30.sp,
+                fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text("Your login stays with the official provider. Saved details remain in this encrypted vault.", color = SheetMuted, fontSize = 14.sp, lineHeight = 20.sp)
+            OutlinedTextField(value = if (nameEdited) accountName else suggestedName, onValueChange = { accountName = it; nameEdited = true },
+                modifier = Modifier.fillMaxWidth(), label = { Text("Account name") }, singleLine = true, shape = RoundedCornerShape(16.dp))
+            OutlinedTextField(value = username, onValueChange = { value ->
+                username = value
+                if (!nameEdited) accountName = if (value.isBlank()) provider.name else "${provider.name} · ${value.trim()}"
+            }, modifier = Modifier.fillMaxWidth(), label = { Text("Email or username") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), shape = RoundedCornerShape(16.dp))
+            OutlinedTextField(value = password, onValueChange = { password = it }, modifier = Modifier.fillMaxWidth(),
+                label = { Text("Password (optional)") }, placeholder = { Text("Saved only if you choose to enter it") },
+                singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                shape = RoundedCornerShape(16.dp))
+            if (supportsAuthenticator) {
+                Text("Authenticator", color = Ink, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold)
+                OutlinedButton(onClick = { onScanTotp { scanned -> totp = scanned; totpError = !isValidTotpInput(scanned) } },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(16.dp)) {
+                    Icon(Icons.Filled.QrCodeScanner, null); Spacer(Modifier.width(8.dp)); Text("Scan QR code", maxLines = 1, softWrap = false)
                 }
-            } else Text("${provider.name} manages authenticator codes in its official app; Claim One does not store those codes.", color = Muted, fontSize = 12.sp, lineHeight = 16.sp)
-            OutlinedTextField(backup, { backup = it }, modifier = Modifier.fillMaxWidth(), label = { Text(if ((existing?.backup_code_count ?: 0) > 0) "New recovery codes (blank keeps current)" else "Recovery codes (one per line)") }, minLines = 2)
-            if ((existing?.backup_code_count ?: 0) > 0) Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(clearCodes, { clearCodes = it }); Text("Remove saved recovery codes", color = Muted, fontSize = 12.sp)
+                OutlinedTextField(value = totp, onValueChange = { totp = it; totpError = it.isNotBlank() && !isValidTotpInput(it) },
+                    modifier = Modifier.fillMaxWidth(), label = { Text(if (existing?.has_totp == true) "Paste setup key (blank keeps current)" else "Paste setup key") },
+                    singleLine = true, isError = totpError, shape = RoundedCornerShape(16.dp))
+                if (totpError) Text("Check the setup key and try again.", color = ErrorText, fontSize = 13.sp, lineHeight = 18.sp)
+                TextButton(onClick = { advanced = !advanced }, modifier = Modifier.heightIn(min = 40.dp)) {
+                    Text(if (advanced) "Advanced settings −" else "Advanced settings +", color = Muted)
+                }
+                if (advanced) {
+                    ExposedDropdownMenuBox(expanded = algorithmMenu, onExpandedChange = { algorithmMenu = it }) {
+                        OutlinedTextField(value = algorithm, onValueChange = {}, readOnly = true, label = { Text("Algorithm") },
+                            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(algorithmMenu) }, modifier = Modifier.menuAnchor().fillMaxWidth())
+                        ExposedDropdownMenu(expanded = algorithmMenu, onDismissRequest = { algorithmMenu = false }) {
+                            listOf("SHA1", "SHA256", "SHA512").forEach { option -> DropdownMenuItem(text = { Text(option) }, onClick = { algorithm = option; algorithmMenu = false }) }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(digits, { digits = it.filter(Char::isDigit) }, modifier = Modifier.weight(1f), label = { Text("Digits") }, singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                        OutlinedTextField(period, { period = it.filter(Char::isDigit) }, modifier = Modifier.weight(1f), label = { Text("Period (sec)") }, singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                    }
+                }
+            } else {
+                Text("Steam Guard codes stay in the Steam app.", color = SheetMuted, fontSize = 14.sp, lineHeight = 20.sp)
             }
-            OutlinedTextField(notes, { notes = it }, modifier = Modifier.fillMaxWidth(), label = { Text("Private notes") }, minLines = 2)
-            Row(verticalAlignment = Alignment.CenterVertically) { Text("Passkey enabled", Modifier.weight(1f), color = Color.White); Switch(passkey, { passkey = it }) }
+            Button(onClick = {
+                val validKey = totp.isBlank() || isValidTotpInput(totp)
+                totpError = !validKey
+                val parsedDigits = digits.toIntOrNull() ?: 6
+                val parsedPeriod = period.toLongOrNull() ?: 30L
+                if (username.isBlank() || !validKey || parsedDigits !in listOf(6, 8) || parsedPeriod !in 15L..120L) return@Button
+                onSave(AccountSecret(
+                    id = existing?.id ?: UUID.randomUUID().toString(), accountType = provider.name,
+                    accountName = (if (nameEdited) accountName else suggestedName).ifBlank { provider.name }, username = username.trim(),
+                    password = password, totpInput = if (supportsAuthenticator) totp else "", totpAlgorithm = algorithm,
+                    totpDigits = parsedDigits, totpPeriod = parsedPeriod, loggedIn = existing?.logged_in ?: false,
+                ))
+            }, enabled = username.isNotBlank() && !totpError, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp), shape = RoundedCornerShape(18.dp)) {
+                Text(if (existing == null) "Save account" else "Save changes")
+            }
+            TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)) { Text("Cancel", color = Muted) }
         }
-    }, confirmButton = {
-        Button(onClick = { onSave(AccountSecret(id = existing?.id ?: UUID.randomUUID().toString(), accountType = provider.name,
-            username = username.trim(), totpInput = totp, backupCodes = backup, passkeyEnabled = passkey, notes = notes,
-            loggedIn = loggedIn, clearTotp = clearTotp, clearBackupCodes = clearCodes)) }, enabled = username.isNotBlank(), modifier = Modifier.heightIn(min = 52.dp)) { Text("Save account") }
-    }, dismissButton = { TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") } })
+    }
+}
+
+private fun isValidTotpInput(raw: String): Boolean {
+    val candidate = if (raw.trim().startsWith("otpauth://", ignoreCase = true)) {
+        runCatching { Uri.parse(raw.trim()).getQueryParameter("secret") }.getOrNull().orEmpty()
+    } else raw
+    val normalized = candidate.filterNot { it.isWhitespace() || it == '-' || it == '=' }.uppercase()
+    return normalized.length >= 16 && normalized.all { it in 'A'..'Z' || it in '2'..'7' }
 }
 
 
@@ -1176,7 +1681,7 @@ private fun DevicesScreen(onScan: ((String) -> Unit) -> Unit, onApprove: (String
 }
 
 @Composable
-private fun MoreScreen(store: FreeDataStore, claimedItems: List<Giveaway>, hapticsEnabled: Boolean, onHapticsChanged: (Boolean) -> Unit, onLanguageChanged: (Boolean) -> Unit, onMessage: (String) -> Unit, onBackup: () -> Unit, onLock: () -> Unit) {
+private fun MoreScreen(store: FreeDataStore, claimedItems: List<Giveaway>, hapticsEnabled: Boolean, protectionEnabled: Boolean, onHapticsChanged: (Boolean) -> Unit, onBackupImported: () -> Unit, onProtectionToggle: (Boolean) -> Unit, onLanguageChanged: (Boolean) -> Unit, onMessage: (String) -> Unit, onNavigate: (String) -> Unit, onBackup: () -> Unit, onDevices: () -> Unit, onLock: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var enabledTypes by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
@@ -1185,6 +1690,7 @@ private fun MoreScreen(store: FreeDataStore, claimedItems: List<Giveaway>, hapti
     var newKeyword by remember { mutableStateOf("") }
     var language by remember { mutableStateOf("English") }
     var backupText by remember { mutableStateOf<String?>(null) }
+    var requestExportPassword by remember { mutableStateOf(false) }
     var pendingImport by remember { mutableStateOf<String?>(null) }
     var recoveryCode by remember { mutableStateOf<String?>(null) }
     val createBackup = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -1207,24 +1713,29 @@ private fun MoreScreen(store: FreeDataStore, claimedItems: List<Giveaway>, hapti
     }
     val totalValue = claimedItems.sumOf { it.worthValue() }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp, 3.dp, 18.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { SectionIntro("More", "Tune alerts, build your wishlist, protect backups, and change app preferences.") }
+        item { SectionIntro("Profile", "Your gamer hub settings, connected devices, and account protection.") }
         item {
             Surface(color = Panel, shape = RoundedCornerShape(20.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
                 Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) { Text("CLAIMED LIBRARY", color = Mint, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp); Text("${claimedItems.size} claimed · ${'$'}${"%.2f".format(totalValue)} saved", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp) }
+                    Column(Modifier.weight(1f)) { Text("GAMER CARD", color = Mint, fontSize = 10.sp, fontWeight = FontWeight.Medium, letterSpacing = 2.sp); Text("${claimedItems.size} claimed · ${'$'}${"%.2f".format(totalValue)} saved", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, maxLines = 1, softWrap = false) }
                     Icon(Icons.Filled.EmojiEvents, null, tint = Mint, modifier = Modifier.size(28.dp))
                 }
             }
         }
-        items(claimedItems.take(12), key = { "claimed-${it.id}" }) { item ->
-            Surface(color = SurfaceWhite, shape = RoundedCornerShape(15.dp)) {
-                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.CheckCircle, null, tint = Mint)
-                    Column(Modifier.weight(1f).padding(start = 10.dp)) { Text(item.title, color = Ink, fontWeight = FontWeight.SemiBold, maxLines = 1); Text("${item.platforms} · ${item.worth}", color = Muted, fontSize = 11.sp) }
-                }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { onNavigate("Home") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(16.dp)) { Text("Home", maxLines = 1, softWrap = false) }
+                OutlinedButton(onClick = { onNavigate("Library") }, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(16.dp)) { Text("Library", maxLines = 1, softWrap = false) }
+                OutlinedButton(onClick = onDevices, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(16.dp)) { Text("Devices", maxLines = 1, softWrap = false) }
             }
         }
-        item { Text("Smart notifications · every 3 hours", color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp) }
+        item {
+            PreferenceSwitch(title = "App lock", subtitle = if (protectionEnabled) "System credential / biometric required" else "Optional · currently off", checked = protectionEnabled, onChange = onProtectionToggle)
+            if (!protectionEnabled && context.getSharedPreferences("claimone_app", Context.MODE_PRIVATE).getBoolean("protection_skipped", false)) {
+                Text("PROTECTION OFF", color = Muted, fontSize = 10.sp, letterSpacing = 1.5.sp, modifier = Modifier.padding(start = 4.dp))
+            }
+        }
+        item { Text("Smart notifications · every 3 hours", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 16.sp) }
         items(FreeDataStore.NOTIFICATION_TYPES) { type ->
             PreferenceSwitch(title = notificationLabel(type), subtitle = notificationDescription(type), checked = enabledTypes[type] ?: true) { enabled ->
                 enabledTypes = enabledTypes + (type to enabled); scope.launch { store.setNotificationType(type, enabled) }
@@ -1258,9 +1769,9 @@ private fun MoreScreen(store: FreeDataStore, claimedItems: List<Giveaway>, hapti
             Surface(color = SurfaceWhite, shape = RoundedCornerShape(20.dp)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Encrypted backup", color = Ink, fontWeight = FontWeight.Bold)
-                    Text("Export is encrypted with your vault password. Keep the password separately; Claim One has no plaintext cloud sync.", color = Muted, fontSize = 12.sp)
+                    Text("Each export uses a separate password you choose. It is not stored by Claim One; keep it separately. No plaintext cloud sync.", color = Muted, fontSize = 12.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = { runCatching { NativeVault.exportEncryptedBackup() }.onSuccess { backupText = it; createBackup.launch("claimone-backup.json") }.onFailure { onMessage(it.message ?: "Vault is locked") } }) { Text("Export") }
+                        Button(onClick = { requestExportPassword = true }) { Text("Export") }
                         OutlinedButton(onClick = { openBackup.launch(arrayOf("application/json", "text/*")) }) { Text("Import file") }
                     }
                     TextButton(onClick = {
@@ -1289,18 +1800,46 @@ private fun MoreScreen(store: FreeDataStore, claimedItems: List<Giveaway>, hapti
             onHapticsChanged(enabled); scope.launch { store.setHapticsEnabled(enabled) }
         } }
         item { Text("Add the Claim One widget from your Android launcher's widget picker to see cached drops.", color = Muted, fontSize = 11.sp) }
-        item { OutlinedButton(onClick = onLock, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Filled.Lock, null); Text("Lock vault now") } }
+        if (protectionEnabled) item { OutlinedButton(onClick = onLock, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Icon(Icons.Filled.Lock, null); Text("Lock vault now") } }
         item { Text("Quiet hours: 00:00–08:00 local time. Ending-soon alerts under 6 hours can break through.", color = Muted, fontSize = 11.sp) }
     }
+    if (requestExportPassword) {
+        PasswordDialog("Set export password", "Choose at least 12 characters. You will need this password to import the backup; it is not saved in the app.",
+            fieldLabel = "Export password", minLength = 12,
+            onDismiss = { requestExportPassword = false }, onConfirm = { password ->
+                requestExportPassword = false
+                scope.launch {
+                    runCatching { withContext(Dispatchers.IO) { NativeVault.exportEncryptedBackup(password) } }
+                        .onSuccess { backupText = it; createBackup.launch("claimone-backup.json") }
+                        .onFailure { onMessage(it.message ?: "Could not export encrypted backup") }
+                }
+            })
+    }
     if (pendingImport != null) {
-        PasswordDialog("Unlock backup", "Enter the master or recovery password used when this encrypted backup was created.",
+        PasswordDialog("Unlock backup", "Enter the export or recovery password used when this encrypted backup was created.",
             onDismiss = { pendingImport = null }, onConfirm = { password ->
                 val backup = pendingImport
                 if (backup != null) {
                     pendingImport = null
                     scope.launch {
                         runCatching { withContext(Dispatchers.IO) { NativeVault.importEncryptedBackup(backup, password) } }
-                            .onSuccess { store.setLastBackup(Instant.now().toString()); onMessage("Encrypted backup imported and vault unlocked") }
+                            .onSuccess {
+                                val deviceKey = UUID.randomUUID().toString() + UUID.randomUUID().toString()
+                                runCatching { withContext(Dispatchers.IO) { NativeVault.setUnlockPassword(deviceKey) } }
+                                    .onSuccess {
+                                        context.getSharedPreferences("claimone_app", Context.MODE_PRIVATE).edit()
+                                            .putString("device_vault_key", deviceKey).putBoolean("vault_lock_enabled", false)
+                                            .putBoolean("protection_prompt_seen", true).apply()
+                                        if (protectionEnabled) BiometricVault.disable(context)
+                                        onBackupImported()
+                                        store.setLastBackup(Instant.now().toString())
+                                        onMessage("Backup imported. App lock is off for the restored vault; you can enable it again in Profile.")
+                                    }
+                                    .onFailure {
+                                        onBackupImported()
+                                        onMessage("Backup imported, but app unlock could not be reset. Keep this session open and use the backup password if asked to unlock.")
+                                    }
+                            }
                             .onFailure { onMessage(it.message ?: "Backup password is incorrect") }
                     }
                 }
@@ -1327,11 +1866,13 @@ private fun MoreScreen(store: FreeDataStore, claimedItems: List<Giveaway>, hapti
 }
 
 @Composable
-private fun PasswordDialog(title: String, body: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
-    var password by remember { mutableStateOf("") }
+private fun PasswordDialog(title: String, body: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit,
+                           fieldLabel: String = "Password", minLength: Int = 1) {
+    var password by remember(title) { mutableStateOf("") }
     AlertDialog(onDismissRequest = onDismiss, title = { Text(title) }, text = {
-        Column { Text(body, color = Muted, fontSize = 13.sp); Spacer(Modifier.height(12.dp)); OutlinedTextField(password, { password = it }, label = { Text("Master password") }, visualTransformation = PasswordVisualTransformation()) }
-    }, confirmButton = { Button(onClick = { onConfirm(password) }, enabled = password.isNotBlank()) { Text("Continue") } }, dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
+        Column { Text(body, color = Muted, fontSize = 13.sp); Spacer(Modifier.height(12.dp)); OutlinedTextField(password, { password = it }, label = { Text(fieldLabel) },
+            singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)) }
+    }, confirmButton = { Button(onClick = { onConfirm(password) }, enabled = password.length >= minLength) { Text("Continue") } }, dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } })
 }
 
 private fun notificationLabel(key: String) = when (key) {
