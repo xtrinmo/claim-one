@@ -118,5 +118,21 @@ class PhaseContracts(unittest.TestCase):
         self.assertIn("name: claim-one-apks", workflow)
 
 
+    def test_persistent_animation_preferences_and_runtime_gates(self):
+        source = (ROOT / "app/src/main/java/com/claimone/app/MainActivity.kt").read_text()
+        for key in (
+            '"anim_master"', '"anim_spring_press"', '"anim_sheet_spring_swipe"',
+            '"anim_toast_style"', '"anim_pull_elastic"', '"anim_shimmer"', '"anim_speed"',
+        ):
+            self.assertIn(key, source)
+        self.assertIn('getBoolean("anim_master", true)', source)
+        self.assertIn('getString("anim_toast_style", "dynamic")', source)
+        self.assertIn('getString("anim_speed", "normal")', source)
+        self.assertIn('AnimationPreferences.enabled(AnimationPreferences.springPress)', source)
+        self.assertIn('AnimationPreferences.enabled(AnimationPreferences.shimmer)', source)
+        self.assertIn('AnimationPreferences.toastStyle == "off"', source)
+        self.assertIn('sheetGesturesEnabled = AnimationPreferences.enabled(AnimationPreferences.sheetSpringSwipe)', source)
+        self.assertIn('AnimationPreferences.save(context, "anim_speed", value)', source)
+
 if __name__ == "__main__":
     unittest.main()
