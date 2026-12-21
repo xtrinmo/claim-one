@@ -492,7 +492,7 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int) {
                         val tabs = listOf("Free", "Accounts", "Auth", "Devices")
                         val from = tabs.indexOf(initialState).coerceAtLeast(0)
                         val to = tabs.indexOf(targetState).coerceAtLeast(0)
-                        if (!AnimationPreferences.master) EnterTransition.None togetherWith ExitTransition.None
+                        if (!AnimationPreferences.master) androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
                         else if (to >= from) (slideInHorizontally(tween((280 * animationDurationScale()).toInt())) { it } + fadeIn(tween((220 * animationDurationScale()).toInt()))) togetherWith
                             (slideOutHorizontally(tween((220 * animationDurationScale()).toInt())) { -it / 3 } + fadeOut(tween((160 * animationDurationScale()).toInt())))
                         else (slideInHorizontally(tween((280 * animationDurationScale()).toInt())) { -it } + fadeIn(tween((220 * animationDurationScale()).toInt()))) togetherWith
@@ -865,7 +865,7 @@ private fun FloatingPillNav(current: String, bangla: Boolean, onSelect: (String)
                     val label = labels[name] ?: name
                     val selectedScale by animateFloatAsState(
                         targetValue = if (selected) 1f else 0.92f,
-                        animationSpec = if (AnimationPreferences.master) springSpec(520f, 0.72f) else snap(),
+                        animationSpec = if (AnimationPreferences.master) springSpec(520f, 0.72f) else androidx.compose.animation.core.snap(),
                         label = "nav-selected-scale-$name",
                     )
                     Box(Modifier.weight(1f).fillMaxHeight().padding(horizontal = 2.dp)
@@ -1078,7 +1078,6 @@ private fun FreeScreen(
 }
 
 @Composable private fun SkeletonCard() {
-    if (!AnimationPreferences.enabled(AnimationPreferences.shimmer)) { SkeletonCardStatic(); return }
     val shimmer by remember {
         animateFloatAsState(
             initialValue = -1f, targetValue = 2f,
@@ -1436,7 +1435,7 @@ private fun VaultHealthCard(accounts: List<AccountSummary>) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ProtectionPromptSheet(onDismiss: () -> Unit, onSkip: () -> Unit, onEnable: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Panel, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetGesturesEnabled = AnimationPreferences.enabled(AnimationPreferences.sheetSpringSwipe), containerColor = Panel, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         tonalElevation = 0.dp, dragHandle = { SheetDragHandle() }) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Protect your accounts?", color = Ink, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp)
