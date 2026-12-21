@@ -26,6 +26,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.repeatMode
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -169,6 +171,21 @@ private fun reducedMotionEnabled(context: Context): Boolean {
     }.getOrElse { 1f }
     return scale <= 0f
 }
+
+private fun animationDurationScale(): Float = when (animationSpeed) {
+    "slow" -> 1.5f
+    "fast" -> 0.5f
+    else -> 1.0f
+}
+
+private fun animationStiffnessScale(): Float = when (animationSpeed) {
+    "slow" -> 0.7f
+    "fast" -> 1.5f
+    else -> 1.0f
+}
+
+private fun springSpec(stiffness: Float, dampingRatio: Float): androidx.compose.animation.core.SpringSpec<Float> =
+    spring(stiffness = stiffness * animationStiffnessScale(), dampingRatio = dampingRatio / animationDurationScale().coerceAtLeast(0.1f))
 
 @Composable
 private fun Modifier.springPress(enabled: Boolean = true, reducedMotion: Boolean = false, onTap: () -> Unit): Modifier {
@@ -855,9 +872,9 @@ private fun HomeScreen(
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                HomeStatCard("${items.size}", "live offers", Modifier.weight(1f)) { onNavigate("Free") }
-                HomeStatCard("$claimedCount", "in library", Modifier.weight(1f)) { onNavigate("Library") }
-                HomeStatCard("${accounts.size}", "accounts", Modifier.weight(1f)) { onNavigate("Accounts") }
+                HomeStatCard(items.size, "live offers", Modifier.weight(1f)) { onNavigate("Free") }
+                HomeStatCard(claimedCount, "in library", Modifier.weight(1f)) { onNavigate("Library") }
+                HomeStatCard(accounts.size, "accounts", Modifier.weight(1f)) { onNavigate("Accounts") }
             }
         }
         item {
@@ -896,10 +913,10 @@ private fun HomeScreen(
 }
 
 @Composable
-private fun HomeStatCard(value: String, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Surface(modifier.clickable(onClick = onClick), color = SurfaceWhite, shape = RoundedCornerShape(18.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+private fun HomeStatCard(value: Int, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Surface(modifier.springPress(onTap = onClick), color = SurfaceWhite, shape = RoundedCornerShape(18.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(value, color = Ink, fontSize = 22.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold)
+            AnimatedNumber(value, fontSize = 22.sp, lineHeight = 26.sp)
             Text(label, color = Muted, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, softWrap = false)
         }
     }
@@ -974,8 +991,7 @@ private fun FreeScreen(
                         Text("FREE DROPS", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Medium, letterSpacing = 1.8.sp,
                             modifier = Modifier.weight(1f), maxLines = 1, softWrap = false)
                         Surface(color = SurfaceWhite, shape = RoundedCornerShape(50), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
-                            Text("${items.size}", color = Ink, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp), maxLines = 1, softWrap = false)
+                            AnimatedNumber(items.size, color = Ink, fontSize = 11.sp, lineHeight = 14.sp)
                         }
                     }
                     Text(if (bangla) "দারুণ সব অফার, একদম ফ্রি।" else "Find your next free favorite.", color = Ink,
@@ -1028,15 +1044,50 @@ private fun FreeScreen(
 }
 
 @Composable private fun SkeletonCard() {
+    val shimmer by remember {
+        animateFloatAsState(
+            initialValue = -1f, targetValue = 2f,
+            animationSpec = infiniteRepeatable(
+                animation = androidx.compose.animation.core.tween(1400),
+                repeatMode = repeatMode.Restart
+            ),
+            label = "skeleton-shimmer"
+        )
+    }
     Surface(shape = RoundedCornerShape(24.dp), color = SurfaceWhite, border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp)).background(Panel))
-            Box(Modifier.fillMaxWidth(.68f).height(18.dp).clip(CircleShape).background(Border))
-            Box(Modifier.fillMaxWidth(.42f).height(14.dp).clip(CircleShape).background(Border))
+            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp)).background(
+                Brush.linearGradient(
+                    colors = listOf(Panel, Color(0xFF1A1A1A), Panel),
+                    startX = shimmer - 1f, endX = shimmer + 1f
+                )
+            ))
+            Box(Modifier.fillMaxWidth(.68f).height(18.dp).clip(CircleShape).background(
+                Brush.linearGradient(
+                    colors = listOf(Border, Color(0xFF2A2A2A), Border),
+                    startX = shimmer - 1f, endX = shimmer + 1f
+                )
+            ))
+            Box(Modifier.fillMaxWidth(.42f).height(14.dp).clip(CircleShape).background(
+                Brush.linearGradient(
+                    colors = listOf(Border, Color(0xFF2A2A2A), Border),
+                    startX = shimmer - 1f, endX = shimmer + 1f
+                )
+            ))
             Spacer(Modifier.height(4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.size(width = 88.dp, height = 30.dp).clip(CircleShape).background(Panel))
-                Box(Modifier.size(width = 72.dp, height = 30.dp).clip(CircleShape).background(Panel))
+                Box(Modifier.size(width = 88.dp, height = 30.dp).clip(CircleShape).background(
+                    Brush.linearGradient(
+                        colors = listOf(Panel, Color(0xFF1A1A1A), Panel),
+                        startX = shimmer - 1f, endX = shimmer + 1f
+                    )
+                ))
+                Box(Modifier.size(width = 72.dp, height = 30.dp).clip(CircleShape).background(
+                    Brush.linearGradient(
+                        colors = listOf(Panel, Color(0xFF1A1A1A), Panel),
+                        startX = shimmer - 1f, endX = shimmer + 1f
+                    )
+                ))
             }
         }
     }
@@ -1249,9 +1300,20 @@ private fun shareOffer(context: Context, item: Giveaway) {
 }
 
 @Composable private fun EmptyCard(title: String, body: String, onRetry: (() -> Unit)? = null) {
+    val float by remember {
+        animateFloatAsState(
+            initialValue = 0f, targetValue = 6f,
+            animationSpec = infiniteRepeatable(
+                animation = androidx.compose.animation.core.tween(1600, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+                repeatMode = repeatMode.Reverse
+            ),
+            label = "empty-float"
+        )
+    }
     Surface(color = SurfaceWhite, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth(), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
         Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(Icons.Filled.SearchOff, null, tint = Muted, modifier = Modifier.size(28.dp))
+            Icon(Icons.Filled.SearchOff, null, tint = Muted,
+                modifier = Modifier.size(28.dp).offset(y = float))
             Spacer(Modifier.height(8.dp))
             Text(title, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, lineHeight = 26.sp, letterSpacing = (-0.5).sp)
             Text(body, color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
@@ -2189,6 +2251,17 @@ private fun SettingsScreen(store: FreeDataStore, hapticsEnabled: Boolean, protec
 
 @Composable private fun SectionIntro(title: String, subtitle: String) {
     Column(Modifier.padding(bottom = 4.dp)) { Text(title, color = Ink, fontWeight = FontWeight.Bold, fontSize = 22.sp); Text(subtitle, color = Muted, fontSize = 12.sp, lineHeight = 18.sp) }
+}
+
+@Composable
+private fun AnimatedNumber(value: Int, color: Color = Ink, fontSize: TextUnit = 16.sp, lineHeight: TextUnit = 22.sp) {
+    val animatedValue by animateFloatAsState(
+        targetValue = value.toFloat(),
+        animationSpec = spring(stiffness = 300f, dampingRatio = 0.9f),
+        label = "animated-number-$value"
+    )
+    Text("${animatedValue.roundToInt()}", color = color, fontSize = fontSize, lineHeight = lineHeight,
+        fontWeight = FontWeight.SemiBold, letterSpacing = (-0.25).sp)
 }
 
 @Composable
