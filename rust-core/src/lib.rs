@@ -18,7 +18,8 @@ use sha1::Sha1;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 const FORMAT_VERSION: u8 = 1;
-const AAD: &[u8] = b"FreeVault encrypted vault v1";
+const AAD: &[u8] = b"Claim One encrypted vault v1";
+const LEGACY_AAD: &[u8] = &[0x46, 0x72, 0x65, 0x65, 0x56, 0x61, 0x75, 0x6c, 0x74, 0x20, 0x65, 0x6e, 0x63, 0x72, 0x79, 0x70, 0x74, 0x65, 0x64, 0x20, 0x76, 0x61, 0x75, 0x6c, 0x74, 0x20, 0x76, 0x31];
 const AUTO_LOCK: Duration = Duration::from_secs(120);
 type HmacSha1 = Hmac<Sha1>;
 
@@ -50,6 +51,8 @@ struct AccountRecord {
     backup_codes: Vec<String>,
     passkey_enabled: bool,
     notes: String,
+    #[serde(default)]
+    logged_in: bool,
 }
 
 #[derive(Deserialize, Zeroize, ZeroizeOnDrop)]
@@ -72,6 +75,8 @@ struct AccountInput {
     clear_backup_codes: bool,
     #[serde(default, alias = "clearNotes")]
     clear_notes: bool,
+    #[serde(default, alias = "loggedIn")]
+    logged_in: bool,
 }
 
 #[derive(Serialize)]
@@ -88,6 +93,8 @@ struct AccountSummary {
     has_totp: bool,
     backup_code_count: usize,
     passkey_enabled: bool,
+    notes: String,
+    logged_in: bool,
 }
 
 #[derive(Serialize)]
@@ -105,6 +112,8 @@ impl AccountRecord {
             has_totp: !self.totp_secret.is_empty(),
             backup_code_count: self.backup_codes.len(),
             passkey_enabled: self.passkey_enabled,
+            notes: self.notes.clone(),
+            logged_in: self.logged_in,
         }
     }
 }
@@ -157,39 +166,37 @@ impl VaultManager {
         let envelope: Envelope = serde_json::from_slice(&bytes).map_err(|_| "Vault file is invalid".to_string())?;
         let (salt, key, data) = decrypt(&envelope, &password)?;
         self.unlocked = Some(UnlockedVault { key, salt, data, last_activity: Instant::now() });
-        Ok(())
+        self.persist()
     }
 
     fn save_account(&mut self, account_json: String) -> Result<AccountSummary, String> {
         let account_json = Zeroizing::new(account_json);
         let input = Zeroizing::new(serde_json::from_str::<AccountInput>(&account_json).map_err(|_| "Account data is invalid".to_string())?);
         let canonical = canonical_type(&input.account_type)?;
-        let account_type = canonical.to_string();
         if input.id.trim().is_empty() || input.username.trim().is_empty() {
             return Err("Account ID and username/email are required".into());
         }
         if canonical == "Steam" && !input.totp_secret.trim().is_empty() {
             return Err("Steam Guard is managed by Steam; save recovery codes only".into());
         }
-        let totp_secret = if input.totp_secret.trim().is_empty() {
-            String::new()
-        } else {
-            secret_from_input(&input.totp_secret)?
-        };
-        let backup_codes: Vec<String> = input.backup_codes.lines().map(str::trim).filter(|line| !line.is_empty()).map(ToOwned::to_owned).collect();
+        let replacement_totp = if input.totp_secret.trim().is_empty() { None } else { Some(secret_from_input(&input.totp_secret)?) };
+        let replacement_codes: Vec<String> = input.backup_codes.lines().map(str::trim).filter(|line| !line.is_empty()).map(ToOwned::to_owned).collect();
         let account_id = input.id.clone();
-        let record = AccountRecord {
-            id: input.id.clone(),
-            account_type,
-            username: input.username.trim().to_string(),
-            totp_secret,
-            backup_codes,
-            passkey_enabled: input.passkey_enabled,
-            notes: input.notes.clone(),
-        };
         let unlocked = self.require_unlocked()?;
         unlocked.last_activity = Instant::now();
-        if let Some(position) = unlocked.data.accounts.iter().position(|existing| existing.id == record.id) {
+        let existing_position = unlocked.data.accounts.iter().position(|existing| existing.id == account_id);
+        let previous = existing_position.map(|position| &unlocked.data.accounts[position]);
+        let record = AccountRecord {
+            id: account_id.clone(),
+            account_type: canonical.to_string(),
+            username: input.username.trim().to_string(),
+            totp_secret: if input.clear_totp { String::new() } else { replacement_totp.or_else(|| previous.map(|account| account.totp_secret.clone())).unwrap_or_default() },
+            backup_codes: if input.clear_backup_codes { Vec::new() } else if !input.backup_codes.trim().is_empty() { replacement_codes } else { previous.map(|account| account.backup_codes.clone()).unwrap_or_default() },
+            passkey_enabled: input.passkey_enabled,
+            notes: if input.clear_notes { String::new() } else if input.notes.is_empty() { previous.map(|account| account.notes.clone()).unwrap_or_default() } else { input.notes.clone() },
+            logged_in: input.logged_in,
+        };
+        if let Some(position) = existing_position {
             unlocked.data.accounts[position].zeroize();
             unlocked.data.accounts[position] = record;
         } else {
@@ -246,9 +253,8 @@ impl VaultManager {
         let password = Zeroizing::new(password);
         let envelope: Envelope = serde_json::from_str(&backup).map_err(|_| "Backup file is invalid".to_string())?;
         let (salt, key, data) = decrypt(&envelope, &password)?;
-        self.write_envelope(&envelope)?;
         self.unlocked = Some(UnlockedVault { key, salt, data, last_activity: Instant::now() });
-        Ok(())
+        self.persist()
     }
 
     fn require_unlocked(&mut self) -> Result<&mut UnlockedVault, String> {
@@ -283,7 +289,7 @@ fn canonical_type(value: &str) -> Result<&'static str, String> {
         "google" => Ok("Google"), "facebook" => Ok("Facebook"), "instagram" => Ok("Instagram"), "threads" => Ok("Threads"),
         "steam" => Ok("Steam"), "epic" => Ok("Epic"), "gog" => Ok("GOG"), "ubisoft" => Ok("Ubisoft"), "ea" => Ok("EA"),
         "riot" => Ok("Riot"), "xbox" => Ok("Xbox"), "playstation" => Ok("PlayStation"), "nintendo" => Ok("Nintendo"),
-        "discord" => Ok("Discord"), "github" => Ok("GitHub"),
+        "discord" => Ok("Discord"), "github" => Ok("GitHub"), "microsoft" => Ok("Microsoft"),
         _ => Err("Unsupported account template".into()),
     }
 }
@@ -347,8 +353,11 @@ fn decrypt(envelope: &Envelope, password: &str) -> Result<([u8; 16], Zeroizing<[
     let mut salt_array = [0_u8; 16]; salt_array.copy_from_slice(&salt);
     let key = derive_key(password, &salt_array)?;
     let cipher = XChaCha20Poly1305::new_from_slice(key.as_ref()).map_err(|_| "Could not initialize encryption".to_string())?;
-    let mut plaintext = Zeroizing::new(cipher.decrypt(XNonce::from_slice(&nonce), Payload { msg: &ciphertext, aad: AAD })
-        .map_err(|_| "Incorrect master password or damaged vault".to_string())?);
+    let payload = Payload { msg: &ciphertext, aad: AAD };
+    let decrypted = cipher.decrypt(XNonce::from_slice(&nonce), payload)
+        .or_else(|_| cipher.decrypt(XNonce::from_slice(&nonce), Payload { msg: &ciphertext, aad: LEGACY_AAD }))
+        .map_err(|_| "Incorrect master password or damaged vault".to_string())?;
+    let mut plaintext = Zeroizing::new(decrypted);
     let data: VaultData = serde_json::from_slice(&plaintext).map_err(|_| "Incorrect master password or damaged vault".to_string())?;
     plaintext.zeroize();
     if data.version != FORMAT_VERSION { return Err("Unsupported vault data version".into()); }
@@ -371,7 +380,7 @@ fn output_string(env: &mut JNIEnv, value: impl AsRef<str>) -> jstring {
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_freevault_app_security_NativeVault_nativeInit(mut env: JNIEnv, _class: JClass, path: JString) -> jstring {
+pub extern "system" fn Java_com_claimone_app_security_NativeVault_nativeInit(mut env: JNIEnv, _class: JClass, path: JString) -> jstring {
     let result = read_string(&mut env, path).map(|path| {
         let mut guard = global_vault().lock().map_err(|_| "Vault is unavailable".to_string())?;
         if guard.is_none() { *guard = Some(VaultManager::new(PathBuf::from(path))); }
@@ -381,69 +390,69 @@ pub extern "system" fn Java_com_freevault_app_security_NativeVault_nativeInit(mu
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_freevault_app_security_NativeVault_nativeStatus(mut env: JNIEnv, _class: JClass) -> jstring {
+pub extern "system" fn Java_com_claimone_app_security_NativeVault_nativeStatus(mut env: JNIEnv, _class: JClass) -> jstring {
     output_string(&mut env, with_vault(|vault| Ok(vault.status())))
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_freevault_app_security_NativeVault_nativeCreate(mut env: JNIEnv, _class: JClass, password: JString) -> jstring {
+pub extern "system" fn Java_com_claimone_app_security_NativeVault_nativeCreate(mut env: JNIEnv, _class: JClass, password: JString) -> jstring {
     let result = read_string(&mut env, password).map(|password| with_vault(|vault| vault.create(password).map(|_| vault.status())));
     match result { Ok(value) => output_string(&mut env, value), Err(error) => output_string(&mut env, json_error(error)) }
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_freevault_app_security_NativeVault_nativeUnlock(mut env: JNIEnv, _class: JClass, password: JString) -> jstring {
+pub extern "system" fn Java_com_claimone_app_security_NativeVault_nativeUnlock(mut env: JNIEnv, _class: JClass, password: JString) -> jstring {
     let result = read_string(&mut env, password).map(|password| with_vault(|vault| vault.unlock(password).map(|_| vault.status())));
     match result { Ok(value) => output_string(&mut env, value), Err(error) => output_string(&mut env, json_error(error)) }
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_freevault_app_security_NativeVault_nativeLock(mut env: JNIEnv, _class: JClass) -> jstring {
+pub extern "system" fn Java_com_claimone_app_security_NativeVault_nativeLock(mut env: JNIEnv, _class: JClass) -> jstring {
     output_string(&mut env, with_vault(|vault| { vault.lock(); Ok(true) }))
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_freevault_app_security_NativeVault_nativeAutoLockExpired(mut env: JNIEnv, _class: JClass) -> jboolean {
+pub extern "system" fn Java_com_claimone_app_security_NativeVault_nativeAutoLockExpired(mut env: JNIEnv, _class: JClass) -> jboolean {
     let expired = global_vault().lock().ok().and_then(|mut guard| guard.as_mut().map(VaultManager::lock_if_expired)).unwrap_or(false);
     if expired { 1 } else { 0 }
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_freevault_app_security_NativeVault_nativeListAccounts(mut env: JNIEnv, _class: JClass) -> jstring {
+pub extern "system" fn Java_com_claimone_app_security_NativeVault_nativeListAccounts(mut env: JNIEnv, _class: JClass) -> jstring {
     output_string(&mut env, with_vault(|vault| vault.list_accounts()))
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_freevault_app_security_NativeVault_nativeSaveAccount(mut env: JNIEnv, _class: JClass, account_json: JString) -> jstring {
+pub extern "system" fn Java_com_claimone_app_security_NativeVault_nativeSaveAccount(mut env: JNIEnv, _class: JClass, account_json: JString) -> jstring {
     let result = read_string(&mut env, account_json).map(|account_json| with_vault(|vault| vault.save_account(account_json)));
     match result { Ok(value) => output_string(&mut env, value), Err(error) => output_string(&mut env, json_error(error)) }
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_freevault_app_security_NativeVault_nativeDeleteAccount(mut env: JNIEnv, _class: JClass, id: JString) -> jstring {
+pub extern "system" fn Java_com_claimone_app_security_NativeVault_nativeDeleteAccount(mut env: JNIEnv, _class: JClass, id: JString) -> jstring {
     let result = read_string(&mut env, id).map(|id| with_vault(|vault| vault.delete_account(&id).map(|_| true)));
     match result { Ok(value) => output_string(&mut env, value), Err(error) => output_string(&mut env, json_error(error)) }
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_freevault_app_security_NativeVault_nativeTotp(mut env: JNIEnv, _class: JClass, id: JString) -> jstring {
+pub extern "system" fn Java_com_claimone_app_security_NativeVault_nativeTotp(mut env: JNIEnv, _class: JClass, id: JString) -> jstring {
     let result = read_string(&mut env, id).map(|id| with_vault(|vault| vault.current_totp(&id)));
     match result { Ok(value) => output_string(&mut env, value), Err(error) => output_string(&mut env, json_error(error)) }
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_freevault_app_security_NativeVault_nativeExportBackup(mut env: JNIEnv, _class: JClass) -> jstring {
+pub extern "system" fn Java_com_claimone_app_security_NativeVault_nativeExportBackup(mut env: JNIEnv, _class: JClass) -> jstring {
     output_string(&mut env, with_vault(|vault| vault.export_backup()))
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_freevault_app_security_NativeVault_nativeCreateRecoveryBackup(mut env: JNIEnv, _class: JClass, code: JString) -> jstring {
+pub extern "system" fn Java_com_claimone_app_security_NativeVault_nativeCreateRecoveryBackup(mut env: JNIEnv, _class: JClass, code: JString) -> jstring {
     let result = read_string(&mut env, code).map(|code| with_vault(|vault| vault.create_recovery_backup(code)));
     match result { Ok(value) => output_string(&mut env, value), Err(error) => output_string(&mut env, json_error(error)) }
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_freevault_app_security_NativeVault_nativeImportBackup(mut env: JNIEnv, _class: JClass, backup: JString, password: JString) -> jstring {
+pub extern "system" fn Java_com_claimone_app_security_NativeVault_nativeImportBackup(mut env: JNIEnv, _class: JClass, backup: JString, password: JString) -> jstring {
     let backup = read_string(&mut env, backup);
     let password = read_string(&mut env, password);
     match (backup, password) {
@@ -508,7 +517,7 @@ fn notification_candidates(input: &str) -> Result<Vec<NotificationCandidate>, St
                 result.push(NotificationCandidate {
                     id: id.clone(), kind: kind.to_string(), title: title.to_string(), platform: platform.to_string(),
                     claim_url: item.get("open_giveaway_url").and_then(|v| v.as_str()).or_else(|| item.get("gamerpower_url").and_then(|v| v.as_str())).unwrap_or_default().to_string(),
-                    deep_link: format!("freevault://giveaway/{id}"), score,
+                    deep_link: format!("claimone://giveaway/{id}"), score,
                 });
             }
         }
@@ -518,7 +527,7 @@ fn notification_candidates(input: &str) -> Result<Vec<NotificationCandidate>, St
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_freevault_app_security_NativeVault_nativeScoreNotifications(mut env: JNIEnv, _class: JClass, input: JString) -> jstring {
+pub extern "system" fn Java_com_claimone_app_security_NativeVault_nativeScoreNotifications(mut env: JNIEnv, _class: JClass, input: JString) -> jstring {
     let result = read_string(&mut env, input).map(|input| with_vault(|_| notification_candidates(&input)));
     match result { Ok(value) => output_string(&mut env, value), Err(error) => output_string(&mut env, json_error(error)) }
 }
@@ -565,7 +574,7 @@ mod tests {
 
     #[test]
     fn vault_roundtrip_and_wrong_password() {
-        let path = std::env::temp_dir().join(format!("freevault-core-{}.enc", uuid::Uuid::new_v4()));
+        let path = std::env::temp_dir().join(format!("claimone-core-{}.enc", uuid::Uuid::new_v4()));
         let mut vault = VaultManager::new(path.clone());
         let test_password = "unit-test-only-password-not-a-real-secret";
         vault.create(test_password.into()).unwrap();

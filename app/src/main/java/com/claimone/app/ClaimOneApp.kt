@@ -1,10 +1,10 @@
-package com.freevault.app
+package com.claimone.app
 
 import android.app.Application
-import com.freevault.app.notifications.SmartDropWorker
-import com.freevault.app.security.NativeVault
+import com.claimone.app.notifications.SmartDropWorker
+import com.claimone.app.security.NativeVault
 
-class FreeVaultApp : Application() {
+class ClaimOneApp : Application() {
     override fun onCreate() {
         super.onCreate()
         runCatching { NativeVault.initialize(this) }

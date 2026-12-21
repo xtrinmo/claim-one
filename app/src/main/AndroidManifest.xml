@@ -6,14 +6,16 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
-        android:name="com.freevault.app.FreeVaultApp"
+        android:name="com.claimone.app.ClaimOneApp"
         android:allowBackup="false"
         android:usesCleartextTraffic="false"
-        android:label="FreeVault"
-        android:theme="@android:style/Theme.Material.NoActionBar"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="Claim One"
+        android:theme="@style/Theme.ClaimOne.Starting"
         android:supportsRtl="true">
         <activity
-            android:name="com.freevault.app.MainActivity"
+            android:name="com.claimone.app.MainActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|uiMode"
             android:exported="true">
             <intent-filter>
@@ -24,11 +26,11 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="freevault" />
+                <data android:scheme="claimone" />
             </intent-filter>
         </activity>
-        <receiver android:name="com.freevault.app.notifications.ClaimActionReceiver" android:exported="false" />
-        <receiver android:name="com.freevault.app.widget.FreeDropWidgetProvider" android:exported="true">
+        <receiver android:name="com.claimone.app.notifications.ClaimActionReceiver" android:exported="false" />
+        <receiver android:name="com.claimone.app.widget.FreeDropWidgetProvider" android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>

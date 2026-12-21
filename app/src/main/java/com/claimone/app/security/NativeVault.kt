@@ -1,4 +1,4 @@
-package com.freevault.app.security
+package com.claimone.app.security
 
 import android.content.Context
 import com.google.gson.Gson
@@ -7,7 +7,7 @@ import com.google.gson.JsonParser
 import java.io.File
 
 object NativeVault {
-    init { System.loadLibrary("freevault_core") }
+    init { System.loadLibrary("claimone_core") }
 
     private external fun nativeInit(path: String): String
     private external fun nativeStatus(): String
@@ -27,7 +27,7 @@ object NativeVault {
     private val gson = Gson()
 
     @Synchronized fun initialize(context: Context) {
-        checkResult(nativeInit(File(context.filesDir, "vault/freevault.enc").absolutePath))
+        checkResult(nativeInit(File(context.filesDir, "vault/claimone.enc").absolutePath))
     }
 
     @Synchronized fun status(): VaultStatus = data(nativeStatus(), VaultStatus::class.java)
@@ -66,6 +66,8 @@ data class AccountSummary(
     val has_totp: Boolean,
     val backup_code_count: Int,
     val passkey_enabled: Boolean,
+    val notes: String = "",
+    val logged_in: Boolean = false,
 )
 data class AccountSecret(
     val id: String,
@@ -75,6 +77,10 @@ data class AccountSecret(
     val backupCodes: String = "",
     val passkeyEnabled: Boolean = false,
     val notes: String = "",
+    val loggedIn: Boolean = false,
+    val clearTotp: Boolean = false,
+    val clearBackupCodes: Boolean = false,
+    val clearNotes: Boolean = false,
 )
 data class TotpCode(val code: String, val seconds_left: Long)
 data class NotificationCandidate(

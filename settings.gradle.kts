@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "FreeVault"
+rootProject.name = "Claim One"
 include(":app")

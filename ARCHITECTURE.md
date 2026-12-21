@@ -1,51 +1,58 @@
-# Architecture
+# Claim One architecture
 
 ## Boundary overview
 
 ```text
-GitHub Actions (public data only)
-  GamerPower API + Epic public catalog API + configured HTTPS RSS
-       -> normalize/filter/dedupe -> GitHub Pages giveaways.json
-                                      |
-                                      v
-Android Kotlin app (Compose, WorkManager, DataStore, Custom Tabs)
-  download/cache ready JSON; UI filtering and claimed/saved/wishlist state
-  notification scheduling, settings, QR scan, file picker, biometric prompt
-                  | JNI
-                  v
-Rust cdylib (rust-core)
-  Argon2id + XChaCha20-Poly1305 vault, TOTP, notification scoring/dedupe
+GitHub Actions — public data only
+  GamerPower + Epic public catalog + CheapShark + FreeToGame + configured HTTPS RSS
+      -> normalize, expiry-filter, resolve public redirects, deduplicate
+      -> GitHub Pages giveaways.json
+                              |
+                              v
+Android app (Kotlin, Compose, WorkManager, DataStore, Custom Tabs, Coil)
+  screens, account metadata, local cache, provider handoff, user-driven claims
+                 | JNI
+                 v
+Rust cdylib (claimone_core)
+  Argon2id + XChaCha20-Poly1305 vault, TOTP, notification scoring
 ```
 
-The native Android app does not load the old browser prototype or Tauri shell. Kotlin owns UI, navigation, network/UI state, cached offer data, local notification preferences, device approval UI, biometric integration, and Android intents. Rust is deliberately limited to vault secret operations, RFC 6238 TOTP, and deterministic notification candidate scoring.
+Kotlin owns navigation, forms, offer/network state, image loading, notifications, QR scanning, and Android intents. Rust owns encrypted account records, TOTP generation, and deterministic offer scoring. The app ID and JNI symbols use `com.claimone.app`.
 
-## Data flow
+## Offer pipeline
 
-1. `public-data.yml` runs every three hours. `build_giveaway_cache.py` consumes public unauthenticated endpoints and optionally public HTTPS RSS sources from `data/public_sources.json`.
-2. The script emits a compact, stable JSON array containing only offer fields. It does not read GitHub secrets or account data.
-3. Kotlin downloads that JSON using `PUBLIC_DATA_URL`; if unavailable it falls back to GamerPower. `FreeDataStore` retains the last successful response in DataStore for offline browsing.
-4. WorkManager checks every three hours. Kotlin passes offers, claimed IDs, wishlist keywords, enabled platform/type settings, and seen IDs to the Rust scorer. Kotlin applies local quiet hours and persists notification dedupe IDs before posting Android notifications.
-5. A notification deep-links to the offer. Its **Claim** action opens the offer URL. A normal in-app claim tap opens a system Custom Tab; no WebView cookie access or checkout automation is used.
+1. `.github/workflows/public-data.yml` runs every three hours or on source-pipeline changes. It fetches public, unauthenticated endpoints only.
+2. The cache normalizes GamerPower (all returned platforms/types), Epic's official free-game promotions, CheapShark free/90%+ deals, FreeToGame games, and configured RSS. Expired offers are dropped; duplicates merge by normalized title+platform.
+3. Public redirects are followed in CI to store pages where the endpoint allows it. Aggregator hosts are rejected as claim targets. For example, a Steam `steamAppID` yields its direct Steam store page. A CheapShark redirect blocked by the source/network is not guessed; that record has no claim destination. The source remains visible as information.
+4. CI prints each source count and the total after expiry filtering and deduplication. The output remains a stable JSON array for Android.
+5. The app downloads Pages JSON, validates records, and replaces DataStore only with a valid non-empty result. On failures it retains the last valid cache; without a cache, the screen shows a retryable empty/error state.
+6. Cover URLs must be HTTPS. Coil provides memory/disk caching; failed images get a title-initial placeholder and a retry control. Debug builds log image failures and offer-source counts.
+
+The published feed keeps the GamerPower/Epic field names and adds `claim_url`, `code`, `discount_percent`, `normal_price`, and `deal_price`. `Giveaway` models default missing fields so older cache records remain readable.
+
+## Account and provider flow
+
+`ProviderTemplates.kt` is the single provider directory: display name/mark, official login URL, official account/security URL, and TOTP support. The first providers are Steam, Epic, Google, Facebook, Microsoft, Discord, and GitHub. URL endpoints were checked against the public providers; provider-side bot protection or a 403 does not make an official route invalid, and sign-in is still performed only by the provider.
+
+The Add Account grid opens a provider login in a system Custom Tab. Returning to the app opens a local save form for username/email label, notes, TOTP QR/key, recovery codes, and the user's explicit Logged in / Not yet choice. No password is collected and no browser cookie/session is read. Multiple account records per provider are supported. Custom Tabs share the selected browser's normal profile; Claim One cannot guarantee account-specific browser sessions, so the user must verify which store account is signed in.
+
+## Claim flow and safety
+
+A claim tap opens a direct store destination in a Custom Tab when the feed has one, associates the chosen account as the user's selection, and presents a visible waiting state. Returning to the app leads to explicit confirmation; only the user can declare the store showed a successful free claim. Claim One does not automate checkout/order buttons, inspect page DOM, read cookies, bypass CAPTCHA, or infer success from a browser return. A missing direct URL is reported instead of falling back to an aggregator claim page.
+
+This intentionally differs from browser-extension claim orchestration: Android Custom Tabs do not expose page content or independent per-account cookie stores, and Android background execution is not an always-running browser worker. The public reference extension demonstrates a per-store adapter architecture, explicit list/claim state, and store canaries; Claim One uses those architectural lessons without copying its code, claiming automation, or private session access.
 
 ## Local storage and secrets
 
-- Offer cache, wishlist terms, claimed/saved IDs, notification preferences, and notification dedupe history use AndroidX DataStore. These contain no credentials.
-- Account secrets/notes/TOTP/recovery codes are serialized transiently to JNI, encrypted by Rust, and stored as a versioned authenticated envelope under app-private files. The app disables Android backup for its data directory.
-- Master password input is short-lived UI state. Rust wraps it in zeroizing values before KDF/encryption work. The Rust key uses a random salt, XChaCha20 nonce, and fixed AAD.
-- Optional biometric unlock wraps the master password with an Android Keystore AES-GCM key that requires biometric authentication. Disabling biometric unlock deletes its local ciphertext and key alias.
-- Encrypted recovery export uses a separately generated recovery code. A backup can only be opened with its vault password or recovery code.
-- Clipboard TOTP codes are cleared after 30 seconds if the clipboard still contains the copied code.
+- Offer cache, refresh time, wishlist, claimed/saved IDs, and notification settings use AndroidX DataStore; these have no credentials.
+- Account secrets/notes/TOTP/recovery codes remain encrypted in app-private storage using Rust Argon2id + XChaCha20-Poly1305. The package ID changed to `com.claimone.app`; see the README migration warning. Previous encrypted backups can be imported and are rewritten using the current AAD.
+- Biometric unlock uses a local Android Keystore AES-GCM wrapper. Android app backup is disabled.
+- Clipboard TOTP codes are cleared after 30 seconds if still present.
 
-## Notifications
+## Visual system
 
-Rust scores new high-value offers, unclaimed ending-soon offers, and wishlist matches using offer value, time remaining, claimed status, platform, and settings. The Rust response is deduplicated by giveaway ID; Kotlin also persists notified IDs across worker runs. Weekly digest and backup reminder are scheduled by Kotlin. Quiet hours are local 00:00–08:00; only an ending-soon item with less than six hours remaining may break through.
-
-Notifications are user-facing, not claim automation. Clicking **Claim** opens the offer page and leaves any sign-in, CAPTCHA, price confirmation, or checkout steps to the user on the provider's page.
-
-## Device transfer
-
-A device creates a five-minute QR pairing request with a random one-time code and device label. An unlocked phone scans and approves the request; approval is recorded in its local device list. The QR does not contain vault material. Users transfer an encrypted backup file separately and import it with the original vault/recovery password. Device revocation removes the local approval record. There is no relay service or cloud sync in this release.
+A forced dark Material 3 color scheme uses black `#000000` canvas/system bars, `#0A0A0A`/`#111111` surfaces, `#262626` borders, white/gray text, and white primary controls. Status/navigation system bars are black with light glyphs. Adaptive icons use a transparent white logo foreground over a black background, with a monochrome themed-icon layer and notification silhouette. Text defaults disable font padding and use explicit line-height tokens to avoid descender clipping.
 
 ## Build
 
-`android.yml` runs Rust tests, compiles the JNI library with cargo-ndk for arm64-v8a and armeabi-v7a only (no x86 or universal APK), and builds ABI-split APKs with Gradle. Rust tests include the RFC 6238 SHA-1 known vector, wrong-password vault rejection, and notification-scoring/dedupe coverage. Python tests cover public-data normalization and source URL policy.
+`android.yml` runs Python contract/data tests and Rust tests, builds the JNI library only for `aarch64-linux-android` and `armv7-linux-androideabi`, then assembles only `arm64-v8a` and `armeabi-v7a` split APKs. CI's APKs use the debug key for testing, not Play Store distribution.

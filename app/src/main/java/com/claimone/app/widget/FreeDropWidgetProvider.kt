@@ -1,4 +1,4 @@
-package com.freevault.app.widget
+package com.claimone.app.widget
 
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
@@ -7,9 +7,9 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.RemoteViews
-import com.freevault.app.MainActivity
-import com.freevault.app.R
-import com.freevault.app.data.FreeDataStore
+import com.claimone.app.MainActivity
+import com.claimone.app.R
+import com.claimone.app.data.FreeDataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -23,7 +23,7 @@ class FreeDropWidgetProvider : AppWidgetProvider() {
         CoroutineScope(Dispatchers.IO + job).launch {
             try {
                 val offers = FreeDataStore(context).cachedGiveaways()
-                val title = offers.firstOrNull()?.title ?: "Open FreeVault to find free drops"
+                val title = offers.firstOrNull()?.title ?: "Open Claim One to find free drops"
                 val id = offers.firstOrNull()?.id
                 ids.forEach { widgetId ->
                     val views = RemoteViews(context.packageName, R.layout.free_drop_widget)
@@ -31,7 +31,7 @@ class FreeDropWidgetProvider : AppWidgetProvider() {
                     views.setTextViewText(R.id.widget_title, title.take(70))
                     val target = Intent(context, MainActivity::class.java).apply {
                         action = Intent.ACTION_VIEW
-                        data = Uri.parse(if (id == null) "freevault://free" else "freevault://giveaway/$id")
+                        data = Uri.parse(if (id == null) "claimone://free" else "claimone://giveaway/$id")
                     }
                     val click = PendingIntent.getActivity(context, widgetId, target, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
                     views.setOnClickPendingIntent(R.id.widget_open, click)

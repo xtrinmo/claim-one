@@ -1,4 +1,4 @@
-package com.freevault.app.security
+package com.claimone.app.security
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
@@ -13,8 +13,8 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 object BiometricVault {
-    private const val STORE = "freevault_biometric"
-    private const val ALIAS = "freevault_master_password"
+    private const val STORE = "claimone_biometric"
+    private const val ALIAS = "claimone_master_password"
     private const val CIPHER = "AES/GCM/NoPadding"
     private const val KEYSTORE = "AndroidKeyStore"
 
@@ -67,7 +67,7 @@ object BiometricVault {
                 override fun onAuthenticationError(code: Int, message: CharSequence) { onError(message.toString()) }
             })
             prompt.authenticate(BiometricPrompt.PromptInfo.Builder()
-                .setTitle("Unlock FreeVault")
+                .setTitle("Unlock Claim One")
                 .setSubtitle("Use biometrics to unlock your encrypted vault")
                 .setNegativeButtonText("Cancel")
                 .build(), BiometricPrompt.CryptoObject(cipher))

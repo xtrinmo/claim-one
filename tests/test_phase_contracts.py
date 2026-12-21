@@ -9,24 +9,27 @@ def read(path: str) -> str:
 
 
 class PhaseContracts(unittest.TestCase):
-    def test_phase_1_native_free_accounts_auth(self):
-        ui = read("app/src/main/java/com/freevault/app/MainActivity.kt")
+    def test_native_account_directory_and_official_login_handoff(self):
+        ui = read("app/src/main/java/com/claimone/app/MainActivity.kt")
         core = read("rust-core/src/lib.rs")
-        data = read("app/src/main/java/com/freevault/app/data/FreeData.kt")
+        providers = read("app/src/main/java/com/claimone/app/data/ProviderTemplates.kt")
         for tab in ("Free", "Accounts", "Auth", "Devices"):
             self.assertIn(f'"{tab}"', ui)
-        for service in ("Google", "Facebook", "Instagram", "Threads", "Steam", "Epic", "GOG", "Ubisoft", "EA", "Riot", "Xbox", "PlayStation", "Nintendo", "Discord", "GitHub"):
-            self.assertIn(f'"{service}"', data)
-            self.assertIn(service.lower(), core.lower())
+        for service in ("Steam", "Epic", "Google", "Facebook", "Microsoft", "Discord", "GitHub"):
+            self.assertIn(f'ProviderTemplate("{service}"', providers)
+        self.assertIn("CustomTabsIntent", ui)
+        self.assertIn("ProviderTile", ui)
+        self.assertIn("Logged in", ui)
+        self.assertIn("logged_in", core)
+        self.assertIn("clearTotp", core)
         self.assertIn("Argon2id", core)
         self.assertIn("XChaCha20Poly1305", core)
         self.assertIn("nativeTotp", core)
-        self.assertIn("CustomTabsIntent", ui)
 
-    def test_phase_2_notifications_are_scheduled_and_scored(self):
-        worker = read("app/src/main/java/com/freevault/app/notifications/SmartDropWorker.kt")
+    def test_smart_notifications_are_scheduled_and_scored(self):
+        worker = read("app/src/main/java/com/claimone/app/notifications/SmartDropWorker.kt")
         core = read("rust-core/src/lib.rs")
-        ui = read("app/src/main/java/com/freevault/app/MainActivity.kt")
+        ui = read("app/src/main/java/com/claimone/app/MainActivity.kt")
         self.assertIn("PeriodicWorkRequestBuilder<SmartDropWorker>(3, TimeUnit.HOURS)", worker)
         for kind in ("new_big_free", "ending_soon", "wishlist_free", "weekly_digest", "backup_reminder"):
             self.assertIn(kind, worker + ui + core)
@@ -34,54 +37,62 @@ class PhaseContracts(unittest.TestCase):
         self.assertIn("LocalTime.of(8, 0)", worker)
         self.assertIn("ACTION_CLAIM", worker)
 
-    def test_phase_3_pairing_approval_and_revoke(self):
-        pairing = read("app/src/main/java/com/freevault/app/security/DevicePairing.kt")
-        ui = read("app/src/main/java/com/freevault/app/MainActivity.kt")
-        self.assertIn("freevault-pair://approve", pairing)
+    def test_device_pairing_approval_and_revoke(self):
+        pairing = read("app/src/main/java/com/claimone/app/security/DevicePairing.kt")
+        ui = read("app/src/main/java/com/claimone/app/MainActivity.kt")
+        self.assertIn("claimone-pair://approve", pairing)
         self.assertIn("fun approve", pairing)
         self.assertIn("fun revoke", pairing)
         self.assertIn("IntentIntegrator", ui)
 
-    def test_phase_4_encrypted_backup_and_recovery(self):
+    def test_encrypted_backup_and_recovery(self):
         core = read("rust-core/src/lib.rs")
-        native = read("app/src/main/java/com/freevault/app/security/NativeVault.kt")
-        ui = read("app/src/main/java/com/freevault/app/MainActivity.kt")
+        native = read("app/src/main/java/com/claimone/app/security/NativeVault.kt")
+        ui = read("app/src/main/java/com/claimone/app/MainActivity.kt")
         self.assertIn("create_recovery_backup", core)
         self.assertIn("nativeCreateRecoveryBackup", native)
         self.assertIn("importEncryptedBackup", native)
         self.assertIn("Encrypted backup", ui)
+        self.assertIn("LEGACY_AAD", core)
 
-    def test_phase_5_public_cloud_cache_and_wishlist(self):
+    def test_public_sources_and_safe_cache(self):
         workflow = read(".github/workflows/public-data.yml")
         script = read("scripts/build_giveaway_cache.py")
-        data = read("app/src/main/java/com/freevault/app/data/FreeData.kt")
+        data = read("app/src/main/java/com/claimone/app/data/FreeData.kt")
+        for token in ("GAMERPOWER_URL", "EPIC_URL", "CHEAPSHARK_URL", "FREETOGAME_URL", "public_sources.json", "title_platform_key", "resolve_direct_url"):
+            self.assertIn(token, script)
         self.assertIn("schedule:", workflow)
-        self.assertIn("GAMERPOWER_URL", script)
-        self.assertIn("EPIC_URL", script)
-        self.assertIn("public_sources.json", script)
         self.assertIn("BuildConfig.PUBLIC_DATA_URL", data)
         self.assertIn("giveaways_cache", data)
+        self.assertIn("cacheUpdatedKey", data)
+        self.assertIn("fresh.isNotEmpty()", data)
 
-    def test_phase_6_quality_features(self):
-        ui = read("app/src/main/java/com/freevault/app/MainActivity.kt")
-        widget = read("app/src/main/java/com/freevault/app/widget/FreeDropWidgetProvider.kt")
-        data = read("app/src/main/java/com/freevault/app/data/FreeData.kt")
-        self.assertIn("UniversalSearchDialog", ui)
-        self.assertIn("VaultHealthCard", ui)
-        self.assertIn("বাংলা", ui)
-        self.assertIn("FreeDropWidgetProvider", widget)
-        self.assertIn("claimed library", ui.lower())
-        self.assertIn("cachedGiveaways", data)
-        self.assertIn("SkeletonCard", ui)
-        self.assertIn("haptic(context)", ui)
+    def test_oled_theme_and_logo_assets(self):
+        ui = read("app/src/main/java/com/claimone/app/MainActivity.kt")
+        manifest = read("app/src/main/AndroidManifest.xml")
+        styles = read("app/src/main/res/values/styles.xml")
+        self.assertIn("darkColorScheme", ui)
+        self.assertIn("#000000", styles)
+        self.assertIn("windowLightStatusBar", styles)
+        self.assertIn("ic_claimone_splash", ui)
+        self.assertIn("@mipmap/ic_launcher", manifest)
+        self.assertIn("PullToRefreshBox", ui)
+        self.assertIn("includeFontPadding = false", ui)
 
-    def test_android_workflow_has_rust_and_apk_jobs_not_tauri(self):
+    def test_android_workflow_has_rust_and_only_arm_splits(self):
         workflow = read(".github/workflows/android.yml")
+        gradle = read("app/build.gradle.kts")
         self.assertIn("cargo test", workflow)
         self.assertIn("cargo ndk", workflow)
         self.assertIn(":app:assembleRelease", workflow)
         self.assertIn("upload-artifact", workflow)
+        self.assertIn('include("arm64-v8a", "armeabi-v7a")', gradle)
+        self.assertNotIn("x86", workflow + gradle)
         self.assertNotIn("cargo tauri", workflow)
+        self.assertIn('applicationId = "com.claimone.app"', gradle)
+        self.assertIn("dist/claim-one-arm64-v8a.apk", workflow)
+        self.assertIn("dist/claim-one-armeabi-v7a.apk", workflow)
+        self.assertIn("name: claim-one-apks", workflow)
 
 
 if __name__ == "__main__":

@@ -1,10 +1,10 @@
 [package]
-name = "freevault_core"
+name = "claimone_core"
 version = "0.1.0"
 edition = "2021"
 
 [lib]
-name = "freevault_core"
+name = "claimone_core"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]

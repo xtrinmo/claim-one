@@ -1,4 +1,4 @@
-package com.freevault.app.notifications
+package com.claimone.app.notifications
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -14,13 +14,13 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import com.freevault.app.MainActivity
-import com.freevault.app.data.FreeDataStore
-import com.freevault.app.data.GamerPower
-import com.freevault.app.data.claimUrl
-import com.freevault.app.data.stableId
-import com.freevault.app.security.NativeVault
-import com.freevault.app.security.NotificationCandidate
+import com.claimone.app.MainActivity
+import com.claimone.app.data.FreeDataStore
+import com.claimone.app.data.GamerPower
+import com.claimone.app.data.claimUrl
+import com.claimone.app.data.stableId
+import com.claimone.app.security.NativeVault
+import com.claimone.app.security.NotificationCandidate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -64,7 +64,7 @@ class SmartDropWorker(context: Context, params: WorkerParameters) : CoroutineWor
                 }
             store.updateKnown(giveaways.map { it.stableId() }.toSet())
             postScheduledNotices(store, giveaways.size)
-            com.freevault.app.widget.FreeDropWidgetProvider.refresh(applicationContext)
+            com.claimone.app.widget.FreeDropWidgetProvider.refresh(applicationContext)
             Result.success()
         } catch (_: Exception) {
             Result.retry()
@@ -77,7 +77,7 @@ class SmartDropWorker(context: Context, params: WorkerParameters) : CoroutineWor
         val now = Instant.now()
         val lastDigest = store.lastDigest()?.let { runCatching { Instant.parse(it) }.getOrNull() }
         if (store.notificationTypeEnabled("weekly_digest") && (lastDigest == null || Duration.between(lastDigest, now).toDays() >= 7)) {
-            if (postSimple(applicationContext, "weekly_digest", "Your weekly free-drop digest", "$activeCount active offers are ready to explore.", "freevault://free")) {
+            if (postSimple(applicationContext, "weekly_digest", "Your weekly free-drop digest", "$activeCount active offers are ready to explore.", "claimone://free")) {
                 store.setLastDigest(now.toString())
             }
         }
@@ -86,14 +86,14 @@ class SmartDropWorker(context: Context, params: WorkerParameters) : CoroutineWor
         val backupDue = lastBackup == null || Duration.between(lastBackup, now).toDays() >= 30
         val reminderDue = lastReminder == null || Duration.between(lastReminder, now).toDays() >= 7
         if (store.notificationTypeEnabled("backup_reminder") && backupDue && reminderDue) {
-            if (postSimple(applicationContext, "backup_reminder", "Protect your vault", "Create an encrypted backup of your FreeVault accounts.", "freevault://backup")) {
+            if (postSimple(applicationContext, "backup_reminder", "Protect your vault", "Create an encrypted backup of your Claim One accounts.", "claimone://backup")) {
                 store.setLastBackupReminder(now.toString())
             }
         }
     }
 
     companion object {
-        private const val UNIQUE_NAME = "freevault-smart-drop-check"
+        private const val UNIQUE_NAME = "claimone-smart-drop-check"
         fun schedule(context: Context) {
             val request = PeriodicWorkRequestBuilder<SmartDropWorker>(3, TimeUnit.HOURS)
                 .addTag(UNIQUE_NAME)
@@ -122,7 +122,7 @@ class SmartDropWorker(context: Context, params: WorkerParameters) : CoroutineWor
                 else -> "Free drop"
             }
             val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.stat_notify_more)
+                .setSmallIcon(com.claimone.app.R.drawable.ic_claimone_notification)
                 .setContentTitle(title)
                 .setContentText(candidate.title)
                 .setStyle(NotificationCompat.BigTextStyle().bigText("${candidate.title} · ${candidate.platform}"))
@@ -140,7 +140,7 @@ class SmartDropWorker(context: Context, params: WorkerParameters) : CoroutineWor
             val intent = Intent(context, MainActivity::class.java).apply { action = Intent.ACTION_VIEW; data = android.net.Uri.parse(deepLink) }
             val pending = PendingIntent.getActivity(context, kind.hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.stat_notify_more).setContentTitle(title).setContentText(message)
+                .setSmallIcon(com.claimone.app.R.drawable.ic_claimone_notification).setContentTitle(title).setContentText(message)
                 .setContentIntent(pending).setAutoCancel(true).build()
             return runCatching { NotificationManagerCompat.from(context).notify(kind.hashCode(), notification); true }.getOrDefault(false)
         }
@@ -165,5 +165,5 @@ class ClaimActionReceiver : BroadcastReceiver() {
         runCatching { context.startActivity(view) }
     }
 
-    companion object { const val ACTION_CLAIM = "com.freevault.app.action.CLAIM" }
+    companion object { const val ACTION_CLAIM = "com.claimone.app.action.CLAIM" }
 }

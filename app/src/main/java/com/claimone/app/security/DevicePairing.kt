@@ -1,4 +1,4 @@
-package com.freevault.app.security
+package com.claimone.app.security
 
 import android.content.Context
 import android.util.Base64
@@ -8,13 +8,13 @@ import java.security.SecureRandom
 import java.util.UUID
 
 object DevicePairing {
-    private const val PREFS = "freevault_devices"
+    private const val PREFS = "claimone_devices"
     private const val DEVICES = "paired_devices"
     private const val PENDING = "pending_pairing"
 
     data class Device(val id: String, val name: String, val pairedAt: Long, val thisDevice: Boolean = false)
     data class Request(val code: String, val deviceName: String, val expiresAt: Long) {
-        fun qrText(): String = "freevault-pair://approve?code=$code&device=${Base64.encodeToString(deviceName.toByteArray(), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)}&expires=$expiresAt"
+        fun qrText(): String = "claimone-pair://approve?code=$code&device=${Base64.encodeToString(deviceName.toByteArray(), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)}&expires=$expiresAt"
     }
 
     fun makeRequest(context: Context, deviceName: String): Request {
@@ -28,7 +28,7 @@ object DevicePairing {
 
     fun approve(context: Context, qrText: String, approvedBy: String): Device {
         val uri = android.net.Uri.parse(qrText)
-        require(uri.scheme == "freevault-pair" && uri.host == "approve") { "This is not a FreeVault pairing QR" }
+        require(uri.scheme == "claimone-pair" && uri.host == "approve") { "This is not a Claim One pairing QR" }
         val code = uri.getQueryParameter("code") ?: error("Pairing QR is missing its code")
         require(code.length >= 24) { "Pairing code is invalid" }
         val expiry = uri.getQueryParameter("expires")?.toLongOrNull() ?: error("Pairing QR expiry is missing")

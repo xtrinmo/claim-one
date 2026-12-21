@@ -1,8 +1,8 @@
-package com.freevault.app.data
+package com.claimone.app.data
 
 import android.content.Context
 import androidx.datastore.preferences.core.edit
-import com.freevault.app.BuildConfig
+import com.claimone.app.BuildConfig
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -16,8 +16,9 @@ import retrofit2.converter.gson.GsonConverterFactory
 import retrofit2.http.GET
 import retrofit2.http.Query
 import java.util.UUID
+import java.time.Instant
 
-private val Context.freePrefs by preferencesDataStore(name = "freevault_preferences")
+private val Context.freePrefs by preferencesDataStore(name = "claimone_preferences")
 
 interface GamerPowerApi {
     @GET("giveaways") suspend fun giveaways(@Query("platform") platform: String? = null): List<Giveaway>
@@ -65,11 +66,17 @@ data class Giveaway(
     val status: String = "Active",
     val gamerpower_url: String = "",
     val source: String = "GamerPower",
+    val code: String = "",
+    val claim_url: String = "",
+    val discount_percent: Int = 0,
+    val normal_price: String = "",
+    val deal_price: String = "",
 )
 
 class FreeDataStore(private val context: Context) {
     private val gson = Gson()
     private val cacheKey = stringPreferencesKey("giveaways_cache")
+    private val cacheUpdatedKey = stringPreferencesKey("giveaways_cache_updated")
     private val claimedKey = stringSetPreferencesKey("claimed_ids")
     private val claimedRecordsKey = stringPreferencesKey("claimed_records")
     private val claimedListType = object : TypeToken<List<Giveaway>>() {}.type
@@ -86,21 +93,34 @@ class FreeDataStore(private val context: Context) {
     private val hapticsKey = booleanPreferencesKey("haptics_enabled")
     private val itemsType = object : TypeToken<List<Giveaway>>() {}.type
 
-    suspend fun cachedGiveaways(): List<Giveaway> {
-        val cached = context.freePrefs.data.first()[cacheKey]
-        return if (cached.isNullOrBlank()) emptyList() else gson.fromJson(cached, itemsType)
-    }
+    suspend fun cachedGiveaways(): List<Giveaway> = readValidCache()
+    suspend fun cachedAt(): String? = context.freePrefs.data.first()[cacheUpdatedKey]
 
     suspend fun giveaways(): Pair<List<Giveaway>, Boolean> {
         return try {
-            val fresh = GamerPower.fetch().distinctBy { it.id }
-            context.freePrefs.edit { it[cacheKey] = gson.toJson(fresh) }
-            fresh to false
+            val fresh = GamerPower.fetch().filter(::isUsableOffer).distinctBy { it.id }
+            if (fresh.isNotEmpty()) {
+                context.freePrefs.edit {
+                    it[cacheKey] = gson.toJson(fresh)
+                    it[cacheUpdatedKey] = Instant.now().toString()
+                }
+                fresh to false
+            } else {
+                readValidCache() to true
+            }
         } catch (_: Exception) {
-            val cached = context.freePrefs.data.first()[cacheKey]
-            (if (cached.isNullOrBlank()) emptyList() else gson.fromJson<List<Giveaway>>(cached, itemsType)) to true
+            readValidCache() to true
         }
     }
+
+    private suspend fun readValidCache(): List<Giveaway> {
+        val raw = context.freePrefs.data.first()[cacheKey].orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return runCatching { gson.fromJson<List<Giveaway>>(raw, itemsType).orEmpty().filter(::isUsableOffer) }
+            .getOrDefault(emptyList())
+    }
+
+    private fun isUsableOffer(item: Giveaway): Boolean = item.id.isNotBlank() && item.title.isNotBlank() && item.source.isNotBlank() && !item.isExpired()
 
     suspend fun claimed(): Set<String> = context.freePrefs.data.first()[claimedKey].orEmpty()
     suspend fun claimedLibrary(): List<Giveaway> {
@@ -155,26 +175,14 @@ class FreeDataStore(private val context: Context) {
     }
 }
 
-fun Giveaway.claimUrl(): String = open_giveaway_url.ifBlank { gamerpower_url }
+fun Giveaway.claimUrl(): String = claim_url.takeIf { it.startsWith("https://", true) }.orEmpty()
+fun Giveaway.isExpired(nowMillis: Long = System.currentTimeMillis()): Boolean {
+    val raw = end_date.trim()
+    if (raw.isBlank() || raw.equals("N/A", true) || raw.equals("never", true)) return false
+    val expiry = runCatching { java.time.LocalDateTime.parse(raw.replace(' ', 'T')).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli() }
+        .recoverCatching { java.time.Instant.parse(raw).toEpochMilli() }.getOrNull()
+    return expiry != null && expiry <= nowMillis
+}
 fun Giveaway.matchesPlatform(filter: String): Boolean = filter == "All" || platforms.contains(filter, ignoreCase = true)
 fun Giveaway.worthValue(): Double = Regex("[0-9]+(?:\\.[0-9]+)?").find(worth)?.value?.toDoubleOrNull() ?: 0.0
 fun Giveaway.stableId(): String = id.ifBlank { UUID.nameUUIDFromBytes(title.toByteArray()).toString() }
-
-val ACCOUNT_TEMPLATES = listOf("Google", "Facebook", "Instagram", "Threads", "Steam", "Epic", "GOG", "Ubisoft", "EA", "Riot", "Xbox", "PlayStation", "Nintendo", "Discord", "GitHub")
-val OFFICIAL_SECURITY_URLS = mapOf(
-    "Google" to "https://myaccount.google.com/security",
-    "Facebook" to "https://accountscenter.facebook.com/password_and_security/",
-    "Instagram" to "https://accountscenter.instagram.com/password_and_security/",
-    "Threads" to "https://accountscenter.instagram.com/password_and_security/",
-    "Steam" to "steam://open/main",
-    "Epic" to "https://www.epicgames.com/account/password",
-    "GOG" to "https://www.gog.com/account/settings/security",
-    "Ubisoft" to "https://account.ubisoft.com/",
-    "EA" to "https://myaccount.ea.com/",
-    "Riot" to "https://account.riotgames.com/",
-    "Xbox" to "https://account.microsoft.com/security",
-    "PlayStation" to "https://www.playstation.com/acct/security/",
-    "Nintendo" to "https://accounts.nintendo.com/",
-    "Discord" to "https://discord.com/users/@me",
-    "GitHub" to "https://github.com/settings/security",
-)
