@@ -32,9 +32,9 @@ gradle :app:assembleRelease
 
 ## Public offer pipeline
 
-GitHub Actions builds a public-only cache from GamerPower, Epic's official free-games catalog, CheapShark zero-cost and 90%-or-more deals, FreeToGame, and configured public HTTPS RSS feeds. It removes offers whose published expiry has passed, follows public redirects to direct store pages where the endpoint permits, deduplicates on normalized title plus platform, logs per-source counts, and publishes `giveaways.json` to Pages. Aggregator URLs are not used as claim destinations. If a direct store URL cannot be resolved, the offer remains informational and Claim One will not claim through the source page.
+GitHub Actions builds a public-only cache from GamerPower, Epic's official free-games catalog, CheapShark 100%-free and 75%-or-more discounted deals, FreeToGame, and configured public HTTPS RSS feeds. CheapShark pagination walks every active store, not just the first page, so the feed is not capped at 20/50/100 records. Multi-platform giveaways are expanded into one listing per platform; expired offers are removed; duplicates are merged per normalized title plus platform. The workflow logs per-source counts and publishes `giveaways.json` to Pages.
 
-The Android app loads the published JSON first and falls back to GamerPower when Pages is unavailable. It preserves the last valid non-empty cache, logs source/image failures in debug builds, and loads HTTPS cover art with Coil memory/disk caching and a monochrome retry placeholder. No account data, credentials, cookies, or vault material enter the public-data workflow.
+The Android app loads the published JSON as the authoritative feed. If the feed cannot be refreshed, it keeps the last valid non-expired cache and shows an offline/source-error banner with the saved count instead of replacing the full feed with a partial source or showing a false zero. It loads HTTPS cover art with Coil memory/disk caching, infinite scrolling, and a retry placeholder. No account data, credentials, cookies, or vault material enter the public-data workflow.
 
 Pages cache: <https://xtrinmo.github.io/claim-one/giveaways.json>
 

@@ -6,6 +6,8 @@ Product promise: **play more, miss nothing, keep accounts safe, one app**. The t
 
 - [x] Four-tab navigation: Free, Accounts, Auth, Devices. Home, Library, and Profile remain reachable from the hub.
 - [x] Public offer feed/cache, search and filters, artwork, coupon copying, direct provider/store handoffs, and manual claim-result confirmation.
+- [x] Complete free + high-discount listing: all active CheapShark stores paginated to 75%+ (plus 100% free), all GamerPower/Epic/FreeToGame offers, per-platform expansion, dedupe, expiry removal, labeled total/visible counts, discount/price/expiry fields, combined platform + discount filters, four sort modes, and infinite scrolling.
+- [x] Offline/source-error state keeps the last valid cache and shows its count instead of a false zero or partial feed.
 - [x] Local encrypted vault using Argon2id and XChaCha20-Poly1305; optional account password fields; local TOTP generation; QR/setup-key entry; Steam Guard remains in Steam.
 - [x] Provider directory: Steam, Epic, GOG, Xbox, PlayStation, Ubisoft, EA, Prime Gaming, Spotify, Discord, Google, and Custom. Authentication opens official provider pages in a system Custom Tab.
 - [x] Login status is an explicit user confirmation, not browser/session detection. A claim requires a linked matching account, and the user is asked to sign in first when that account is not marked as signed in.

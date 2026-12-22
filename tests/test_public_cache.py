@@ -76,6 +76,60 @@ class PublicCacheTests(unittest.TestCase):
         self.assertFalse(CACHE.safe_public_https("https://example.local/feed.xml"))
         self.assertTrue(CACHE.safe_public_https("https://example.test/feed.xml"))
 
+    def test_cheapshark_includes_75_percent_threshold_and_other_store_platforms(self):
+        rows = CACHE.normalize_cheapshark([
+            {"dealID": "d75", "title": "Quarter Price", "storeID": "7", "salePrice": "5", "normalPrice": "20", "savings": "75"},
+            {"dealID": "d74", "title": "Too Small", "storeID": "7", "salePrice": "5.2", "normalPrice": "20", "savings": "74"},
+            {"dealID": "d95", "title": "Deep GOG Deal", "storeID": "7", "salePrice": "1", "normalPrice": "20", "savings": "95"},
+            {"dealID": "dfree", "title": "Free Fanatical", "storeID": "15", "salePrice": "0", "normalPrice": "10", "savings": "100"},
+        ], {"7": "GOG", "15": "Fanatical"})
+        self.assertEqual([row["title"] for row in rows], ["Quarter Price", "Deep GOG Deal", "Free Fanatical"])
+        self.assertEqual(rows[0]["platform_key"], "gog")
+        self.assertEqual(rows[0]["platform_label"], "GOG")
+        self.assertEqual(rows[0]["discount_percent"], 75)
+        self.assertEqual(rows[2]["platform_key"], "other")
+        self.assertEqual(rows[2]["platform_label"], "Fanatical")
+        self.assertTrue(rows[2]["claim_url"].startswith("https://www.cheapshark.com/redirect?dealID="))
+        self.assertEqual(rows[2]["offer_kind"], "Free game")
+
+    def test_multi_platform_offer_expands_and_dedupes_per_platform(self):
+        rows = CACHE.normalize_gamerpower([{
+            "id": 77, "title": "Shared Game", "worth": "$19.99", "platforms": "PC, Steam, Playstation 5, Xbox Series X|S, Android, iOS",
+            "open_giveaway_url": "https://example.test/claim", "end_date": "2099-01-01 00:00:00", "type": "Game",
+        }])
+        keys = sorted(row["platform_key"] for row in rows)
+        self.assertEqual(keys, ["other", "playstation", "steam", "xbox"])
+        self.assertEqual(len({row["id"] for row in rows}), 4)
+        self.assertTrue(all(row["discount_percent"] == 100 for row in rows))
+        gog = {"id": "sale", "title": "Same Game", "platforms": "Steam", "source": "CheapShark", "platform_key": "steam", "platform_label": "Steam", "discount_percent": 90, "end_date": "N/A"}
+        epic = {"id": "epic:1", "title": "Same Game", "platforms": "Epic", "source": "Epic Games Store", "platform_key": "epic", "platform_label": "Epic Games Store", "discount_percent": 100, "end_date": "N/A"}
+        merged, _ = CACHE.merge_offers({"CheapShark": [gog], "Epic Games Store": [epic]})
+        self.assertEqual(sorted(row["platform_key"] for row in merged), ["epic", "steam"])
+
+    def test_cheapshark_paginates_every_store_until_below_threshold(self):
+        stores = [{"storeID": "1", "storeName": "Steam", "isActive": 1}, {"storeID": "7", "storeName": "GOG", "isActive": 1}, {"storeID": "99", "storeName": "Dead", "isActive": 0}]
+        def make_row(page, index, savings):
+            return {"dealID": f"{page}-{index}", "title": f"Game {page}-{index}", "storeID": "1", "salePrice": "1", "normalPrice": "20", "savings": str(savings), "thumb": ""}
+        calls = []
+        def fake_request(url):
+            calls.append(url)
+            if url == CACHE.CHEAPSHARK_STORES_URL:
+                return stores
+            if "storeID=1" in url and "pageNumber=0" in url:
+                return [make_row(0, i, 80) for i in range(CACHE.CHEAPSHARK_PAGE_SIZE)]
+            if "storeID=1" in url and "pageNumber=1" in url:
+                return [make_row(1, 0, 70)]
+            if "storeID=7" in url and "pageNumber=0" in url:
+                return [make_row(7, 0, 90)]
+            return []
+        with patch.object(CACHE, "cheapshark_request", side_effect=fake_request):
+            rows = CACHE.cheapshark_rows()
+        self.assertTrue(any("storeID=1" in url and "pageNumber=0" in url for url in calls))
+        self.assertTrue(any("storeID=1" in url and "pageNumber=1" in url for url in calls))
+        self.assertTrue(any("storeID=7" in url for url in calls))
+        self.assertFalse(any("storeID=99" in url for url in calls))
+        self.assertEqual(len(rows), CACHE.CHEAPSHARK_PAGE_SIZE + 1)
+
     def test_empty_invalid_records_are_dropped(self):
         self.assertEqual(CACHE.normalize_gamerpower([{}, {"id": 1}, {"title": "Missing id"}]), [])
 

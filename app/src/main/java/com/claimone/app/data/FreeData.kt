@@ -17,6 +17,7 @@ import retrofit2.http.GET
 import retrofit2.http.Query
 import java.util.UUID
 import java.time.Instant
+import kotlin.math.roundToInt
 
 private val Context.freePrefs by preferencesDataStore(name = "claimone_preferences")
 
@@ -35,16 +36,18 @@ object GamerPower {
     suspend fun fetch(): List<Giveaway> {
         val readyDataUrl = BuildConfig.PUBLIC_DATA_URL
         if (readyDataUrl.isNotBlank()) {
-            try {
-                return withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    val connection = java.net.URL(readyDataUrl).openConnection().apply {
-                        connectTimeout = 12_000
-                        readTimeout = 18_000
-                        setRequestProperty("Accept", "application/json")
-                    }
-                    connection.getInputStream().bufferedReader().use { gson.fromJson<List<Giveaway>>(it, offerListType) ?: emptyList() }
+            // A configured cloud feed is authoritative: if it is unreachable we
+            // surface the error and keep the last valid cache instead of
+            // silently replacing the full feed with a partial source.
+            return withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val connection = java.net.URL(readyDataUrl).openConnection().apply {
+                    connectTimeout = 15_000
+                    readTimeout = 45_000
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("User-Agent", "ClaimOne/0.1 Android")
                 }
-            } catch (_: Exception) { /* Fall back to the public API when the cloud cache is not configured. */ }
+                connection.getInputStream().bufferedReader().use { gson.fromJson<List<Giveaway>>(it, offerListType) ?: emptyList() }
+            }
         }
         return api.giveaways()
     }
@@ -71,6 +74,9 @@ data class Giveaway(
     val discount_percent: Int = 0,
     val normal_price: String = "",
     val deal_price: String = "",
+    val platform_key: String = "",
+    val platform_label: String = "",
+    val offer_kind: String = "",
 )
 
 class FreeDataStore(private val context: Context) {
@@ -96,20 +102,30 @@ class FreeDataStore(private val context: Context) {
     suspend fun cachedGiveaways(): List<Giveaway> = readValidCache()
     suspend fun cachedAt(): String? = context.freePrefs.data.first()[cacheUpdatedKey]
 
+    var lastError: String? = null
+        private set
+
     suspend fun giveaways(): Pair<List<Giveaway>, Boolean> {
         return try {
             val fresh = GamerPower.fetch().filter(::isUsableOffer).distinctBy { it.id }
             if (fresh.isNotEmpty()) {
+                lastError = null
                 context.freePrefs.edit {
                     it[cacheKey] = gson.toJson(fresh)
                     it[cacheUpdatedKey] = Instant.now().toString()
                 }
                 fresh to false
             } else {
-                readValidCache() to true
+                val cached = readValidCache()
+                lastError = if (cached.isEmpty()) "Offer feed returned no active offers. Tap Retry when online."
+                else "Offer feed was empty. Showing ${cached.size} saved offers from cache."
+                cached to true
             }
-        } catch (_: Exception) {
-            readValidCache() to true
+        } catch (error: Exception) {
+            val cached = readValidCache()
+            lastError = if (cached.isEmpty()) "Could not load offers (${error.message ?: "network unavailable"}). Tap Retry when online."
+            else "Could not refresh offers. Showing ${cached.size} saved offers."
+            cached to true
         }
     }
 
@@ -170,7 +186,7 @@ class FreeDataStore(private val context: Context) {
     companion object {
         val DEFAULT_PLATFORMS = setOf("epic", "steam", "gog", "android")
         val ALERT_PLATFORMS = listOf("epic", "steam", "gog", "android", "playstation", "xbox", "nintendo", "riot", "ea", "ubisoft", "discord", "github")
-        val PLATFORM_FILTERS = listOf("All", "Epic", "Steam", "GOG", "Xbox", "PlayStation", "Android")
+        val PLATFORM_FILTERS = listOf("All", "Steam", "Epic", "GOG", "Xbox", "PlayStation", "Other")
         val NOTIFICATION_TYPES = listOf("new_big_free", "ending_soon", "wishlist_free", "weekly_digest", "backup_reminder")
     }
 }
@@ -183,6 +199,58 @@ fun Giveaway.isExpired(nowMillis: Long = System.currentTimeMillis()): Boolean {
         .recoverCatching { java.time.Instant.parse(raw).toEpochMilli() }.getOrNull()
     return expiry != null && expiry <= nowMillis
 }
-fun Giveaway.matchesPlatform(filter: String): Boolean = filter == "All" || platforms.contains(filter, ignoreCase = true)
+fun Giveaway.platformKey(): String {
+    val explicit = platform_key.trim().lowercase()
+    if (explicit in setOf("steam", "epic", "gog", "xbox", "playstation", "other")) return explicit
+    val text = "$platform_label $platforms".lowercase()
+    return when {
+        "playstation" in text || Regex("\\bps[345]\\b").containsMatchIn(text) -> "playstation"
+        "xbox" in text -> "xbox"
+        "steam" in text -> "steam"
+        "epic" in text -> "epic"
+        "gog" in text -> "gog"
+        else -> "other"
+    }
+}
+fun Giveaway.platformLabel(): String = platform_label.trim().ifBlank { platforms.trim().ifBlank { source.ifBlank { "Other" } } }
+fun Giveaway.matchesPlatform(filter: String): Boolean = filter == "All" || platformKey() == filter.trim().lowercase()
+private fun parseMoney(raw: String): Double? {
+    val cleaned = raw.trim().removePrefix("$").replace(",", "").trim()
+    if (cleaned.isBlank()) return null
+    if (cleaned.equals("free", true) || cleaned.startsWith("free to play", true)) return 0.0
+    return cleaned.toDoubleOrNull()
+}
+fun Giveaway.currentPriceValue(): Double {
+    val raw = deal_price.trim()
+    if (raw.isBlank() || raw.equals("FREE", true)) return 0.0
+    return parseMoney(raw) ?: 0.0
+}
+fun Giveaway.originalPriceValue(): Double? {
+    val raw = normal_price.trim().ifBlank { worth.trim() }
+    if (raw.isBlank() || raw.equals("N/A", true) || raw.equals("Free", true) || raw.startsWith("Free to play", true)) return null
+    return parseMoney(raw)?.takeIf { it > 0.0 }
+}
+fun Giveaway.originalPriceLabel(): String {
+    val raw = normal_price.trim().ifBlank { worth.trim() }
+    if (raw.isBlank() || raw.equals("N/A", true) || raw.equals("Free", true) || raw.startsWith("Free to play", true)) return ""
+    return raw
+}
+fun Giveaway.currentPriceLabel(): String = if (currentPriceValue() == 0.0) "FREE" else deal_price.trim()
+fun Giveaway.effectiveDiscountPercent(): Int {
+    if (currentPriceValue() == 0.0) return 100
+    val explicit = discount_percent.coerceIn(0, 100)
+    if (explicit > 0) return explicit
+    val normal = originalPriceValue() ?: return 0
+    val deal = currentPriceValue()
+    if (normal <= 0.0 || deal >= normal) return 0
+    return (((normal - deal) / normal) * 100.0).roundToInt().coerceIn(0, 100)
+}
+fun Giveaway.isFreeOffer(): Boolean = currentPriceValue() == 0.0
+fun Giveaway.matchesDiscountFilter(filter: String): Boolean = when (filter) {
+    "Free" -> isFreeOffer()
+    "90%+" -> effectiveDiscountPercent() >= 90
+    "75%+" -> effectiveDiscountPercent() >= 75
+    else -> true
+}
 fun Giveaway.worthValue(): Double = Regex("[0-9]+(?:\\.[0-9]+)?").find(worth)?.value?.toDoubleOrNull() ?: 0.0
 fun Giveaway.stableId(): String = id.ifBlank { UUID.nameUUIDFromBytes(title.toByteArray()).toString() }

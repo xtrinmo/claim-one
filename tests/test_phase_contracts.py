@@ -204,18 +204,47 @@ class PhaseContracts(unittest.TestCase):
         data = read("app/src/main/java/com/claimone/app/data/FreeData.kt")
         self.assertIn("val activeItems = remember(items) { items.filterNot { it.isExpired() } }", ui)
         self.assertIn("items = activeItems", ui)
-        self.assertIn('Text("${items.size} free offers"', ui)
+        self.assertIn('Text("${items.size} free & high-discount offers"', ui)
         self.assertIn("Icons.Filled.CardGiftcard", ui)
-        self.assertIn('"Showing all free offers"', ui)
+        self.assertIn('"Showing all free & high-discount offers"', ui)
         self.assertIn('"${filtered.size} offers visible"', ui)
+        self.assertIn('"Free & high-discount offers"', ui)
         self.assertIn("isDefaultBrowse", ui)
         self.assertNotIn('Text("${filtered.size} visible"', ui)
         self.assertNotIn('AnimatedNumber(items.size', ui)
-        for platform in ("Xbox", "PlayStation"):
+        for platform in ("Steam", "Epic", "GOG", "Xbox", "PlayStation", "Other"):
             self.assertIn(f'"{platform}"', data[data.index("PLATFORM_FILTERS"):data.index("NOTIFICATION_TYPES")])
         self.assertIn('"$score/100"', ui)
         self.assertIn('"account linked" else "accounts linked"', ui)
         self.assertIn('"${it.seconds_left}s"', ui)
+
+    def test_all_offers_listing_filters_sorting_and_offer_fields(self):
+        ui = read("app/src/main/java/com/claimone/app/MainActivity.kt")
+        data = read("app/src/main/java/com/claimone/app/data/FreeData.kt")
+        script = read("scripts/build_giveaway_cache.py")
+        for field in ("platform_key", "platform_label", "offer_kind", "normal_price", "deal_price"):
+            self.assertIn(field, data)
+        for helper in ("currentPriceValue", "originalPriceLabel", "effectiveDiscountPercent", "matchesDiscountFilter", "platformKey", "platformLabel"):
+            self.assertIn(helper, data)
+        for kind in ("Free", "90%+", "75%+", "Biggest discount", "Ending soon", "Newest", "Price low to high"):
+            self.assertIn(f'"{kind}"', ui)
+        self.assertIn('Text("-${item.effectiveDiscountPercent()}%"', ui)
+        self.assertIn("TextDecoration.LineThrough", ui)
+        self.assertIn("item.currentPriceLabel()", ui)
+        self.assertIn("item.originalPriceLabel()", ui)
+        self.assertIn("item.expiryLabel()", ui)
+        self.assertIn("PlatformBadge", ui)
+        self.assertIn("platformIcon", ui)
+        self.assertIn("LaunchedEffect(shown.size, filtered.size)", ui)
+        self.assertIn("Load more", ui)
+        self.assertIn("Showing all free & high-discount offers", ui)
+        self.assertIn("feedError", ui)
+        self.assertIn("Could not refresh offers", data)
+        self.assertIn("lastError", data)
+        self.assertNotIn(".take(12)", ui)
+        self.assertIn("MIN_DISCOUNT_PERCENT = 75", script)
+        self.assertIn("storeID={store_id}&pageNumber={page}", script)
+        self.assertIn("MAX_PAGE = 50", script)
 
     def test_vault_never_asks_for_unset_master_password(self):
         ui = read("app/src/main/java/com/claimone/app/MainActivity.kt")

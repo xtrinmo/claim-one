@@ -79,6 +79,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
@@ -103,6 +105,13 @@ import com.claimone.app.auth.PlatformConfig
 import com.claimone.app.auth.platformConfig
 import kotlin.math.roundToInt
 import com.claimone.app.data.worthValue
+import com.claimone.app.data.currentPriceLabel
+import com.claimone.app.data.currentPriceValue
+import com.claimone.app.data.originalPriceLabel
+import com.claimone.app.data.effectiveDiscountPercent
+import com.claimone.app.data.platformKey
+import com.claimone.app.data.platformLabel
+import com.claimone.app.data.matchesDiscountFilter
 import com.claimone.app.notifications.SmartDropWorker
 import com.claimone.app.security.AccountSecret
 import com.claimone.app.security.AccountSummary
@@ -320,9 +329,10 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int, onIncomingConsume
     var accounts by remember { mutableStateOf<List<AccountSummary>>(emptyList()) }
     var search by remember { mutableStateOf("") }
     var platform by remember { mutableStateOf("All") }
-    var sort by remember { mutableStateOf("Featured") }
+    var sort by remember { mutableStateOf("Ending soon") }
     var offline by remember { mutableStateOf(false) }
     var cacheUpdatedAt by remember { mutableStateOf<String?>(null) }
+    var feedError by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var initializing by remember { mutableStateOf(true) }
     var protectionEnabled by remember { mutableStateOf(false) }
@@ -357,13 +367,14 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int, onIncomingConsume
         val result = store.giveaways()
         items = result.first
         offline = result.second
+        feedError = store.lastError
         claimed = store.claimed()
         claimedLibrary = store.claimedLibrary()
         saved = store.saved()
         cacheUpdatedAt = store.cachedAt()
         if (BuildConfig.DEBUG) android.util.Log.d("ClaimOneSources", "Feed source counts ${items.groupingBy { it.source }.eachCount()} · total ${items.size}")
         busy = false
-        if (result.first.isEmpty() && result.second) message = "Offer fetch failed and no valid cached offers are available. Tap Refresh to retry."
+        if (result.second && store.lastError != null) message = store.lastError
     }
     suspend fun refreshAccounts() {
         status = runCatching { NativeVault.status() }.getOrDefault(VaultStatus(false, false))
@@ -568,7 +579,7 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int, onIncomingConsume
                         )
                         "Free" -> FreeScreen(
                             items = activeItems, claimed = claimed, saved = saved, bangla = isBangla, search = search,
-                            selectedPlatform = platform, sort = sort, offerKind = offerKind, offline = offline, cacheUpdatedAt = cacheUpdatedAt, busy = busy,
+                            selectedPlatform = platform, sort = sort, offerKind = offerKind, offline = offline, feedError = feedError, cacheUpdatedAt = cacheUpdatedAt, busy = busy,
                             onSearch = { search = it }, onPlatform = { platform = it }, onSort = { sort = it }, onOfferKind = { offerKind = it },
                             onDetail = { selectedDetail = it }, onCopyCode = { copyText(context, it); message = "Public coupon code copied" },
                             onClaim = { selectedClaim = it },
@@ -849,16 +860,19 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int, onIncomingConsume
 private fun UniversalSearchDialog(giveaways: List<Giveaway>, accounts: List<AccountSummary>, onDismiss: () -> Unit,
                                   onGiveaway: (Giveaway) -> Unit, onAccount: (AccountSummary) -> Unit) {
     var query by remember { mutableStateOf("") }
-    val matchingGiveaways = remember(query, giveaways) { giveaways.filter { query.isNotBlank() && (it.title.contains(query, true) || it.platforms.contains(query, true) || it.description.contains(query, true)) }.take(12) }
-    val matchingAccounts = remember(query, accounts) { accounts.filter { query.isNotBlank() && (it.account_type.contains(query, true) || it.username.contains(query, true)) }.take(8) }
+    val matchingGiveaways = remember(query, giveaways) { giveaways.filter { query.isNotBlank() && (it.title.contains(query, true) || it.platforms.contains(query, true) || it.platformLabel().contains(query, true) || it.description.contains(query, true)) } }
+    val matchingAccounts = remember(query, accounts) { accounts.filter { query.isNotBlank() && (it.account_type.contains(query, true) || it.username.contains(query, true)) } }
     AlertDialog(onDismissRequest = onDismiss, title = { Text("Search Claim One") }, text = {
         Column {
             OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth(), singleLine = true, leadingIcon = { Icon(Icons.Filled.Search, null) }, placeholder = { Text("Games, platforms, accounts") })
             LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                if (matchingGiveaways.isNotEmpty()) item { Text("FREE DROPS", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp)) }
+                if (matchingGiveaways.isNotEmpty()) item { Text("FREE & HIGH-DISCOUNT OFFERS · ${matchingGiveaways.size}", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp)) }
                 items(matchingGiveaways, key = { "search-${it.id}" }) { item ->
                     Row(Modifier.fillMaxWidth().clickable { onGiveaway(item) }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.CardGiftcard, null, tint = Blue); Column(Modifier.padding(start = 10.dp)) { Text(item.title, color = Ink, fontWeight = FontWeight.SemiBold, maxLines = 1); Text(item.platforms, color = Muted, fontSize = 11.sp) }
+                        Icon(platformIcon(item.platformKey()), null, tint = Blue); Column(Modifier.padding(start = 10.dp)) {
+                            Text(item.title, color = Ink, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Text("${item.platformLabel()} · -${item.effectiveDiscountPercent()}% · ${item.currentPriceLabel()}", color = Muted, fontSize = 11.sp, maxLines = 1)
+                        }
                     }
                 }
                 if (matchingAccounts.isNotEmpty()) item { Text("ACCOUNTS", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp)) }
@@ -1094,28 +1108,36 @@ private fun LibraryScreen(claimedItems: List<Giveaway>, savedItems: List<Giveawa
 @Composable
 private fun FreeScreen(
     items: List<Giveaway>, claimed: Set<String>, saved: Set<String>, bangla: Boolean, search: String, selectedPlatform: String,
-    sort: String, offerKind: String, offline: Boolean, cacheUpdatedAt: String?, busy: Boolean,
+    sort: String, offerKind: String, offline: Boolean, feedError: String?, cacheUpdatedAt: String?, busy: Boolean,
     onSearch: (String) -> Unit, onPlatform: (String) -> Unit, onSort: (String) -> Unit, onOfferKind: (String) -> Unit,
     onDetail: (Giveaway) -> Unit, onCopyCode: (String) -> Unit, onRetry: () -> Unit,
     onClaim: (Giveaway) -> Unit, onToggleClaimed: (Giveaway) -> Unit, onToggleSaved: (Giveaway) -> Unit, onBuzz: () -> Unit,
     reduceMotion: Boolean,
 ) {
     var sortMenu by remember { mutableStateOf(false) }
-    val kinds = listOf("All", "Ending soon", "Free games", "DLC", "Loot", "Coupons", "Deals", "Free to play")
-    val isDefaultBrowse = search.isBlank() && selectedPlatform == "All" && offerKind == "All" && sort != "Unclaimed"
+    val discountFilters = listOf("All", "Free", "90%+", "75%+")
+    val sortOptions = listOf("Ending soon", "Biggest discount", "Newest", "Price low to high")
+    val isDefaultBrowse = search.isBlank() && selectedPlatform == "All" && offerKind == "All" && sort == "Ending soon"
     val filtered = remember(items, search, selectedPlatform, sort, claimed, offerKind) {
-        val matching = items.filter { item -> item.matchesPlatform(selectedPlatform) &&
-            (search.isBlank() || item.title.contains(search, true) || item.platforms.contains(search, true) || item.description.contains(search, true)) &&
-            item.matchesKind(offerKind)
+        val matching = items.filter { item ->
+            item.matchesPlatform(selectedPlatform) &&
+                item.matchesDiscountFilter(offerKind) &&
+                (search.isBlank() || item.title.contains(search, true) || item.platformLabel().contains(search, true) ||
+                    item.platforms.contains(search, true) || item.description.contains(search, true))
         }
         when (sort) {
-            "Ending soon" -> matching.sortedBy { it.expiryEpochMillis() ?: Long.MAX_VALUE }
-            "Value" -> matching.sortedByDescending { it.worthValue() }
-            "Newest" -> matching.sortedByDescending { it.published_date }
-            "Unclaimed" -> matching.filterNot { it.id in claimed }
-            else -> matching
+            "Biggest discount" -> matching.sortedWith(compareByDescending<Giveaway> { it.effectiveDiscountPercent() }
+                .thenBy { it.expiryEpochMillis() ?: Long.MAX_VALUE }.thenBy { it.title.lowercase() })
+            "Newest" -> matching.sortedWith(compareByDescending<Giveaway> { it.published_date }
+                .thenByDescending { it.effectiveDiscountPercent() })
+            "Price low to high" -> matching.sortedWith(compareBy<Giveaway> { it.currentPriceValue() }
+                .thenByDescending { it.effectiveDiscountPercent() }.thenBy { it.title.lowercase() })
+            else -> matching.sortedWith(compareBy<Giveaway> { it.expiryEpochMillis() ?: Long.MAX_VALUE }
+                .thenByDescending { it.effectiveDiscountPercent() }.thenBy { it.title.lowercase() })
         }
     }
+    var visibleCount by remember(search, selectedPlatform, sort, offerKind, items) { mutableIntStateOf(30) }
+    val shown = remember(filtered, visibleCount) { filtered.take(visibleCount) }
     PullToRefreshBox(isRefreshing = busy, onRefresh = { if (AnimationPreferences.enabled(AnimationPreferences.pullElastic)) onRetry() }, modifier = Modifier.fillMaxSize()) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -1125,19 +1147,19 @@ private fun FreeScreen(
                         Text("FREE DROPS", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Medium, letterSpacing = 1.8.sp,
                             modifier = Modifier.weight(1f), maxLines = 1, softWrap = false)
                         Surface(color = SurfaceWhite, shape = RoundedCornerShape(50), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
-                            Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+                            Row(Modifier.padding(horizontal = 9.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                                 Icon(Icons.Filled.CardGiftcard, null, tint = Ink, modifier = Modifier.size(14.dp))
-                                Text("${items.size} free offers", color = Ink, fontSize = 11.sp, lineHeight = 14.sp,
+                                Text("${items.size} free & high-discount offers", color = Ink, fontSize = 10.sp, lineHeight = 14.sp,
                                     fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
                             }
                         }
                     }
-                    Text(if (bangla) "দারুণ সব অফার, একদম ফ্রি।" else "Find your next free favorite.", color = Ink,
+                    Text(if (bangla) "ফ্রি ও বড় ছাড়ের সব অফার।" else "Free & high-discount offers", color = Ink,
                         fontSize = 25.sp, lineHeight = 31.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.45).sp,
                         maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     OutlinedTextField(value = search, onValueChange = onSearch, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp), singleLine = true,
-                        placeholder = { Text(if (bangla) "ফ্রি অফার খুঁজুন" else "Search offers", color = Muted) },
+                        placeholder = { Text(if (bangla) "ফ্রি ও ছাড়ের অফার খুঁজুন" else "Search free & high-discount offers", color = Muted) },
                         leadingIcon = { Icon(Icons.Filled.Search, null, tint = Muted) }, shape = RoundedCornerShape(16.dp),
                         colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = SurfaceWhite, focusedContainerColor = SurfaceWhite,
                             unfocusedBorderColor = Border, focusedBorderColor = Color.White, unfocusedTextColor = Ink, focusedTextColor = Ink,
@@ -1151,38 +1173,89 @@ private fun FreeScreen(
                     Text("Browse", fontSize = 20.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold, color = Ink)
                     Text(when {
                         !isDefaultBrowse -> "${filtered.size} offers visible"
-                        items.isEmpty() -> "No active free offers"
-                        else -> "Showing all free offers"
+                        items.isEmpty() -> "No active free or high-discount offers"
+                        else -> "Showing all free & high-discount offers"
                     }, color = Muted, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, softWrap = false)
                 }
                 Box {
                     TextButton(onClick = { sortMenu = true }, modifier = Modifier.heightIn(min = 48.dp)) { Icon(Icons.Filled.Sort, null); Spacer(Modifier.width(4.dp)); Text(sort, maxLines = 1, softWrap = false) }
                     DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
-                        listOf("Featured", "Ending soon", "Value", "Newest", "Unclaimed").forEach { value ->
+                        sortOptions.forEach { value ->
                             DropdownMenuItem(text = { Text(value) }, onClick = { onSort(value); sortMenu = false })
                         }
                     }
                 }
             }
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                kinds.forEach { value -> FilterChip(selected = offerKind == value, onClick = { onOfferKind(value); onBuzz() }, label = { Text(value) }, shape = RoundedCornerShape(50)) }
+                discountFilters.forEach { value -> FilterChip(selected = offerKind == value, onClick = { onOfferKind(value); onBuzz() }, label = { Text(value) }, shape = RoundedCornerShape(50)) }
             }
             Spacer(Modifier.height(8.dp))
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FreeDataStore.PLATFORM_FILTERS.forEach { value -> FilterChip(selected = selectedPlatform == value,
-                    onClick = { onPlatform(value); onBuzz() }, label = { Text(value) }, shape = RoundedCornerShape(50)) }
+                FreeDataStore.PLATFORM_FILTERS.forEach { value ->
+                    PlatformFilterChip(value = value, selected = selectedPlatform == value, onClick = { onPlatform(value); onBuzz() })
+                }
             }
-            if (offline) Text("Offline · last valid cache ${cacheUpdatedAt ?: "time unknown"}", color = Muted, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 8.dp))
+            if (offline || feedError != null) {
+                Surface(color = Panel, shape = RoundedCornerShape(14.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border), modifier = Modifier.padding(top = 8.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.CloudOff, null, tint = Muted, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(feedError ?: "Offline · showing saved offers", color = Ink, fontSize = 12.sp, lineHeight = 16.sp)
+                            Text("Saved cache: ${cacheUpdatedAt ?: "time unknown"} · ${items.size} offers kept", color = Muted, fontSize = 11.sp, lineHeight = 15.sp)
+                        }
+                    }
+                }
+            }
         }
         if (busy && items.isEmpty()) items(4) { SkeletonCard() }
         else if (filtered.isEmpty()) item {
-            EmptyCard(if (offline) "No saved offers" else if (offerKind == "Coupons") "No public coupon codes right now" else "No matching offers",
-                if (offline) "Connect once to download offers. The last valid cache is preserved." else "Try another platform or category. Pull down or tap refresh to check again.", onRetry)
-        } else items(filtered, key = { it.id }) { offer ->
-            GiveawayCard(offer, offer.id in claimed, offer.id in saved, reduceMotion, onOpen = { onDetail(offer) }, onClaim = { onClaim(offer); onBuzz() },
-                onSave = { onToggleSaved(offer) }, onClaimed = { onToggleClaimed(offer) }, onCopyCode = { onCopyCode(offer.code) })
+            EmptyCard(if (offline || feedError != null) "No saved offers yet" else "No matching offers",
+                if (offline || feedError != null) "Connect once to download the full free & high-discount feed. Saved offers stay available when offline."
+                else "Try another platform or discount filter. Pull down or tap Retry to refresh.", onRetry)
+        } else {
+            items(shown, key = { it.id }) { offer ->
+                GiveawayCard(offer, offer.id in claimed, offer.id in saved, reduceMotion, onOpen = { onDetail(offer) }, onClaim = { onClaim(offer); onBuzz() },
+                    onSave = { onToggleSaved(offer) }, onClaimed = { onToggleClaimed(offer) }, onCopyCode = { onCopyCode(offer.code) })
+            }
+            if (shown.size < filtered.size) item(key = "load-more") {
+                LaunchedEffect(shown.size, filtered.size) {
+                    visibleCount = (visibleCount + 30).coerceAtMost(filtered.size)
+                }
+                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.Center) {
+                    OutlinedButton(onClick = { visibleCount = (visibleCount + 30).coerceAtMost(filtered.size) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Load more · ${shown.size} of ${filtered.size} offers shown")
+                    }
+                }
+            }
         }
     }
+    }
+}
+
+@Composable private fun PlatformFilterChip(value: String, selected: Boolean, onClick: () -> Unit) {
+    FilterChip(selected = selected, onClick = onClick, label = { Text(value) },
+        leadingIcon = { Icon(platformIcon(value), null, modifier = Modifier.size(16.dp)) }, shape = RoundedCornerShape(50))
+}
+
+private fun platformIcon(value: String): ImageVector = when (value.trim().lowercase()) {
+    "steam" -> Icons.Filled.SportsEsports
+    "epic" -> Icons.Filled.Storefront
+    "gog" -> Icons.Filled.ShoppingCart
+    "xbox" -> Icons.Filled.SportsEsports
+    "playstation" -> Icons.Filled.VideogameAsset
+    else -> Icons.Filled.Public
+}
+
+@Composable private fun PlatformBadge(item: Giveaway) {
+    val key = item.platformKey()
+    Surface(color = Panel, shape = RoundedCornerShape(50), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+        Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Icon(platformIcon(key), contentDescription = "${item.platformLabel()} platform", tint = Ink, modifier = Modifier.size(13.dp))
+            Text(item.platformLabel(), color = Ink, fontSize = 11.sp, lineHeight = 15.sp, fontWeight = FontWeight.Medium,
+                maxLines = 1, softWrap = false)
+        }
     }
 }
 
@@ -1249,26 +1322,37 @@ private fun FreeScreen(
                 Column(Modifier.weight(1f)) {
                     Text(item.title, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, lineHeight = 22.sp,
                         letterSpacing = (-0.25).sp, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                    Text(item.platforms.ifBlank { "Platform not listed" }, color = Muted, fontSize = 13.sp, lineHeight = 18.sp,
-                        maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(5.dp))
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        PlatformBadge(item)
+                        OfferTag(item.displayType())
+                        OfferTag(item.source.ifBlank { "Public source" })
+                    }
                 }
                 val saveSource = remember { MutableInteractionSource() }
                 IconButton(onClick = onSave, interactionSource = saveSource, modifier = Modifier.size(44.dp).pressScaleVisual(saveSource)) { Icon(if (saved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder, "Save offer", tint = if (saved) Color.White else Muted) }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                OfferTag(item.displayType(), Modifier.weight(1f, false).widthIn(max = 112.dp))
-                OfferTag(item.source.ifBlank { "Public source" }, Modifier.weight(1f, false).widthIn(max = 96.dp))
-                Spacer(Modifier.weight(1f))
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(item.currentPriceLabel(), color = Ink, fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
-                    if (item.currentPriceLabel() == "FREE" && item.worth.isNotBlank() && item.worth != "N/A" && item.worth != "Free")
-                        Text(item.worth, color = Muted, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, softWrap = false)
+            Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(color = Panel, shape = RoundedCornerShape(50), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+                    Text("-${item.effectiveDiscountPercent()}%", color = Ink, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp), maxLines = 1, softWrap = false)
                 }
+                val original = item.originalPriceLabel()
+                if (original.isNotBlank() && original != item.currentPriceLabel()) {
+                    Text(original, color = Muted, fontSize = 12.sp, lineHeight = 16.sp, textDecoration = TextDecoration.LineThrough,
+                        maxLines = 1, softWrap = false)
+                }
+                Spacer(Modifier.weight(1f))
+                Text(item.currentPriceLabel(), color = Ink, fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold,
+                    maxLines = 1, softWrap = false)
             }
             Spacer(Modifier.height(8.dp))
             Text(item.description.ifBlank { "Public offer details are available on the store page." }, color = Muted, fontSize = 14.sp, lineHeight = 20.sp,
                 maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            Text(item.expiryLabel(), color = Muted, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 6.dp))
+            Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Icon(Icons.Filled.Timer, null, tint = Muted, modifier = Modifier.size(14.dp))
+                Text(item.expiryLabel(), color = Muted, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, softWrap = false)
+            }
             if (item.code.isNotBlank()) {
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(item.code, color = Ink, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontSize = 15.sp,
@@ -1340,47 +1424,34 @@ private fun FreeScreen(
     }
 }
 
-private fun Giveaway.matchesKind(kind: String): Boolean = when (kind) {
-    "Ending soon" -> expiryEpochMillis()?.let { it > System.currentTimeMillis() && it - System.currentTimeMillis() <= 48 * 60 * 60 * 1000L } ?: false
-    "Free games" -> displayType() == "Game" && (deal_price.isBlank() || deal_price.replace("$", "").toDoubleOrNull() == 0.0)
-    "DLC" -> type.contains("dlc", true)
-    "Loot" -> type.contains("loot", true)
-    "Coupons" -> type.contains("coupon", true) || code.isNotBlank()
-    "Deals" -> discount_percent >= 90
-    "Free to play" -> source.contains("FreeToGame", true) || type.contains("free to play", true)
-    else -> true
-}
-
 private fun Giveaway.displayType(): String = when {
+    offer_kind.isNotBlank() -> offer_kind
     code.isNotBlank() || type.contains("coupon", true) -> "Coupon"
     type.contains("dlc", true) -> "DLC"
     type.contains("loot", true) -> "Loot"
     source.contains("FreeToGame", true) || type.contains("free to play", true) -> "Free to play"
-    discount_percent >= 90 && worthValue() > 0.0 -> "Deal · $discount_percent% off"
+    effectiveDiscountPercent() >= 75 && currentPriceValue() > 0.0 -> "Deal · ${effectiveDiscountPercent()}% off"
     else -> type.ifBlank { "Game" }
 }
-
-private fun Giveaway.currentPriceLabel(): String {
-    val price = deal_price.trim()
-    if (price.isBlank() || price.removePrefix("$").toDoubleOrNull() == 0.0) return "FREE"
-    return price
-}
-
-private fun Giveaway.previousPriceLabel(): String = normal_price.ifBlank { worth.takeIf { it.isNotBlank() && it != "N/A" }.orEmpty() }
 
 private fun Giveaway.expiryEpochMillis(): Long? {
     val value = end_date.trim()
     if (value.isBlank() || value.equals("N/A", true) || value.equals("never", true)) return null
     return runCatching { java.time.LocalDateTime.parse(value.replace(' ', 'T')).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli() }
-        .recoverCatching { java.time.Instant.parse(value).toEpochMilli() }.getOrNull()
+        .recoverCatching { java.time.Instant.parse(value).toEpochMilli() }
+        .recoverCatching { java.time.OffsetDateTime.parse(value).toInstant().toEpochMilli() }
+        .getOrNull()
 }
 
 private fun Giveaway.expiryLabel(): String {
     val expiry = expiryEpochMillis() ?: return "No expiry published"
     val remaining = expiry - System.currentTimeMillis()
     if (remaining <= 0) return "Expired"
+    val absolute = java.time.Instant.ofEpochMilli(expiry).atZone(java.time.ZoneId.systemDefault())
+        .format(java.time.format.DateTimeFormatter.ofPattern("MMM d, HH:mm"))
     val hours = remaining / 3_600_000
-    return if (hours >= 24) "Ends in ${hours / 24}d ${hours % 24}h" else "Ends in ${hours}h ${(remaining / 60_000) % 60}m"
+    val left = if (hours >= 24) "${hours / 24}d ${hours % 24}h left" else "${hours}h ${(remaining / 60_000) % 60}m left"
+    return "Ends $absolute · $left"
 }
 
 
@@ -1390,8 +1461,20 @@ private fun Giveaway.expiryLabel(): String {
     AlertDialog(onDismissRequest = onDismiss, title = { Text(item.title, fontWeight = FontWeight.SemiBold) }, text = {
         Column(Modifier.heightIn(max = 570.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             CoverImage(item, Modifier.fillMaxWidth().height(190.dp).clip(RoundedCornerShape(12.dp)))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { OfferTag(item.displayType()); OfferTag(item.platforms.ifBlank { "Platform not listed" }) }
-            Text("${item.worth.takeIf { it.isNotBlank() && it != "N/A" } ?: "FREE"}  ·  FREE", color = Color.White, fontWeight = FontWeight.SemiBold)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                PlatformBadge(item); OfferTag(item.displayType()); OfferTag(item.source.ifBlank { "Public source" })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(color = Panel, shape = RoundedCornerShape(50), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+                    Text("-${item.effectiveDiscountPercent()}%", color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp), maxLines = 1, softWrap = false)
+                }
+                val original = item.originalPriceLabel()
+                if (original.isNotBlank() && original != item.currentPriceLabel()) {
+                    Text(original, color = Muted, fontSize = 12.sp, textDecoration = TextDecoration.LineThrough, maxLines = 1, softWrap = false)
+                }
+                Text(item.currentPriceLabel(), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, softWrap = false)
+            }
             Text(item.expiryLabel(), color = Muted, fontSize = 12.sp)
             Text("Source: ${item.source.ifBlank { "Public source" }}", color = Muted, fontSize = 12.sp)
             Text(item.description.ifBlank { "No extra description was published for this offer." }, color = Color.White, fontSize = 15.sp, lineHeight = 22.sp)

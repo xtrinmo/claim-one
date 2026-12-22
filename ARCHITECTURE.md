@@ -22,13 +22,13 @@ Kotlin owns navigation, forms, offer/network state, image loading, notifications
 ## Offer pipeline
 
 1. `.github/workflows/public-data.yml` runs every three hours or on source-pipeline changes. It fetches public, unauthenticated endpoints only.
-2. The cache normalizes GamerPower (all returned platforms/types), Epic's official free-game promotions, CheapShark free/90%+ deals, FreeToGame games, and configured RSS. Expired offers are dropped; duplicates merge by normalized title+platform.
-3. Public redirects are followed in CI to store pages where the endpoint allows it. Aggregator hosts are rejected as claim targets. For example, a Steam `steamAppID` yields its direct Steam store page. A CheapShark redirect blocked by the source/network is not guessed; that record has no claim destination. The source remains visible as information.
+2. The cache normalizes GamerPower (all returned platforms/types), Epic's official free-game promotions, CheapShark 100%-free and 75%+ discounted deals, FreeToGame games, and configured RSS. CheapShark requests paginate every active store until the savings threshold is crossed. Multi-platform records expand into one listing per platform; expired offers are dropped; duplicates merge by normalized title plus platform label.
+3. Public redirects are followed in CI to direct store pages where the endpoint allows it. For example, a Steam `steamAppID` yields its direct Steam store page. CheapShark does not publish direct store URLs for every store, so non-Steam deals keep CheapShark's public `dealID` redirect as a browser handoff; the destination is the store's own page and Claim One never reads or automates it. Aggregator pages are never treated as owned/claimed state.
 4. CI prints each source count and the total after expiry filtering and deduplication. The output remains a stable JSON array for Android.
-5. The app downloads Pages JSON, validates records, and replaces DataStore only with a valid non-empty result. On failures it retains the last valid cache; without a cache, the screen shows a retryable empty/error state.
+5. The app downloads Pages JSON as the authoritative feed and replaces DataStore only with a valid non-empty result. On failures it retains the last valid non-expired cache and displays the offline/source-error banner with the saved count; it does not silently swap in a smaller partial source. Without a cache, the screen shows a retryable error state.
 6. Cover URLs must be HTTPS. Coil provides memory/disk caching; failed images get a title-initial placeholder and a retry control. Debug builds log image failures and offer-source counts.
 
-The published feed keeps the GamerPower/Epic field names and adds `claim_url`, `code`, `discount_percent`, `normal_price`, and `deal_price`. `Giveaway` models default missing fields so older cache records remain readable.
+The published feed keeps the GamerPower/Epic field names and adds `claim_url`, `code`, `discount_percent`, `normal_price`, `deal_price`, `platform_key`, `platform_label`, and `offer_kind`. `Giveaway` models default missing fields so older cache records remain readable.
 
 ## Account and provider flow
 
