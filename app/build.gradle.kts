@@ -9,6 +9,13 @@ val owner = repoSlug.substringBefore('/', "").lowercase()
 val repository = repoSlug.substringAfter('/', "").lowercase()
 val computedPagesUrl = if (owner.isNotBlank() && repository.isNotBlank()) "https://$owner.github.io/$repository/giveaways.json" else ""
 val publicDataUrl = System.getenv("PUBLIC_DATA_URL").orEmpty().ifBlank { computedPagesUrl }.replace("\\", "\\\\").replace("\"", "\\\"")
+fun oauthClientId(name: String): String {
+    val fromEnv = System.getenv(name).orEmpty()
+    val fromProperty = (project.findProperty(name) as String?).orEmpty()
+    return fromEnv.ifBlank { fromProperty }.trim().replace("\\", "\\\\").replace("\"", "\\\"")
+}
+val epicClientId = oauthClientId("EPIC_CLIENT_ID")
+val microsoftClientId = oauthClientId("MICROSOFT_CLIENT_ID")
 
 android {
     namespace = "com.claimone.app"
@@ -22,6 +29,8 @@ android {
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "PUBLIC_DATA_URL", "\"$publicDataUrl\"")
+        buildConfigField("String", "EPIC_CLIENT_ID", "\"$epicClientId\"")
+        buildConfigField("String", "MICROSOFT_CLIENT_ID", "\"$microsoftClientId\"")
     }
 
     buildFeatures {

@@ -153,5 +153,51 @@ class PhaseContracts(unittest.TestCase):
         self.assertIn("if (AnimationPreferences.master) {", source)
         self.assertGreaterEqual(source.count("pressScaleVisual("), 8)
 
+    def test_universal_login_method_picker_and_platform_config(self):
+        config = read("app/src/main/java/com/claimone/app/auth/PlatformConfig.kt")
+        ui = read("app/src/main/java/com/claimone/app/MainActivity.kt")
+        for method in ("OFFICIAL", "WEB", "MANUAL", "QR"):
+            self.assertIn(method, config)
+            self.assertIn(f"LoginMethod.{method}", ui)
+        for platform in ("Steam", "Epic", "GOG", "Xbox", "PlayStation"):
+            self.assertIn(f'name = "{platform}"', config)
+        self.assertIn("No official OAuth available", config)
+        self.assertIn("Not available for $name", config)
+        self.assertIn("successUrlPatterns", config)
+        self.assertIn("allowedDomains", config)
+        self.assertIn("MethodPickerSheet", ui)
+        self.assertIn("Choose a login method", ui)
+        self.assertIn("Recommended", ui)
+        self.assertIn("ManualLinkSheet", ui)
+        self.assertIn("Web login handoff", ui)
+        self.assertNotIn("Copy password", ui)
+        self.assertNotIn("Password (optional)", ui)
+        self.assertNotIn("password stays encrypted", ui)
+
+    def test_official_oauth_deep_links_and_encrypted_token_store(self):
+        oauth = read("app/src/main/java/com/claimone/app/auth/OAuthManager.kt")
+        manifest = read("app/src/main/AndroidManifest.xml")
+        store = read("app/src/main/java/com/claimone/app/auth/TokenStore.kt")
+        self.assertIn("claimone://auth", oauth)
+        self.assertIn("openid.mode", oauth)
+        self.assertIn("check_authentication", oauth)
+        self.assertIn("code_challenge_method", oauth)
+        self.assertIn("S256", oauth)
+        self.assertIn("XboxLive.signin offline_access", oauth)
+        self.assertIn("CustomTabsIntent", oauth)
+        self.assertNotIn("android.webkit.WebView", oauth)
+        self.assertNotIn("android.webkit", oauth)
+        self.assertIn('android:scheme="claimone"', manifest)
+        self.assertIn('android:host="auth"', manifest)
+        self.assertIn("AndroidKeyStore", store)
+        self.assertIn("AES/GCM/NoPadding", store)
+        self.assertIn("refreshToken", store)
+        for field in ("platform", "loginMethod", "accountId", "displayName", "avatarUrl", "isSessionActive", "createdAt"):
+            self.assertIn(field, store)
+        self.assertNotIn('put("password"', store)
+        self.assertNotIn("getPassword", store)
+        self.assertIn("EPIC_CLIENT_ID", read("app/build.gradle.kts"))
+        self.assertIn("MICROSOFT_CLIENT_ID", read("app/build.gradle.kts"))
+
 if __name__ == "__main__":
     unittest.main()

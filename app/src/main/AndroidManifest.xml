@@ -28,6 +28,12 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="claimone" />
             </intent-filter>
+            <intent-filter android:autoVerify="false">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="claimone" android:host="auth" android:pathPrefix="/" />
+            </intent-filter>
         </activity>
         <receiver android:name="com.claimone.app.notifications.ClaimActionReceiver" android:exported="false" />
         <receiver android:name="com.claimone.app.widget.FreeDropWidgetProvider" android:exported="true">

@@ -96,6 +96,10 @@ import com.claimone.app.data.Giveaway
 import com.claimone.app.data.OFFICIAL_SECURITY_URLS
 import com.claimone.app.data.claimUrl
 import com.claimone.app.data.matchesPlatform
+import com.claimone.app.auth.LoginMethod
+import com.claimone.app.auth.OAuthManager
+import com.claimone.app.auth.PlatformConfig
+import com.claimone.app.auth.platformConfig
 import kotlin.math.roundToInt
 import com.claimone.app.data.worthValue
 import com.claimone.app.notifications.SmartDropWorker
@@ -137,6 +141,13 @@ private val ClaimOneTypography = Typography(
 class MainActivity : FragmentActivity() {
     var resumeVersion by mutableIntStateOf(0)
         private set
+    private var incomingUri by mutableStateOf<Uri?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.data?.let { incomingUri = it }
+    }
 
     override fun onResume() {
         super.onResume()
@@ -158,7 +169,8 @@ class MainActivity : FragmentActivity() {
         }
         runCatching { NativeVault.initialize(this) }
         SmartDropWorker.schedule(this)
-        setContent { ClaimOneApp(intent?.data, resumeVersion) }
+        incomingUri = intent?.data
+        setContent { ClaimOneApp(incomingUri, resumeVersion) { incomingUri = null } }
     }
 
     @Deprecated("Deprecated in Android")
@@ -227,7 +239,8 @@ private fun <T> springSpec(stiffness: Float, dampingRatio: Float): androidx.comp
 private fun Modifier.springPress(enabled: Boolean = true, reducedMotion: Boolean = false, onTap: () -> Unit): Modifier {
     val scale = remember { Animatable(1f) }
     val scope = rememberCoroutineScope()
-    return if (!enabled || !AnimationPreferences.enabled(AnimationPreferences.springPress)) this.clickable(onClick = onTap) else if (reducedMotion) this.clickable(onClick = onTap)
+    if (!enabled) return this
+    return if (!AnimationPreferences.enabled(AnimationPreferences.springPress)) this.clickable(onClick = onTap) else if (reducedMotion) this.clickable(onClick = onTap)
     else this
         .pointerInput(onTap) {
             detectTapGestures(
@@ -292,7 +305,7 @@ private fun iOSTopToast(text: String?, onDismiss: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int) {
+private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int, onIncomingConsumed: () -> Unit = {}) {
     val context = LocalContext.current
     val activity = context as FragmentActivity
     val store = remember { FreeDataStore(context) }
@@ -327,9 +340,12 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int) {
     var claimFailure by remember { mutableStateOf<String?>(null) }
     var retryClaim by remember { mutableStateOf<Giveaway?>(null) }
     var showUniversalSearch by remember { mutableStateOf(false) }
+    var methodPickerPlatform by remember { mutableStateOf<String?>(null) }
+    var manualLinkPlatform by remember { mutableStateOf<String?>(null) }
+    var manualLinkMode by remember { mutableStateOf("manual") }
     var isBangla by remember { mutableStateOf(false) }
     var hapticsEnabled by remember { mutableStateOf(true) }
-    var currentDeepLink by remember { mutableStateOf(incomingUri?.lastPathSegment) }
+    var currentDeepLink by remember { mutableStateOf(incomingUri?.takeIf { it.host != "auth" }?.lastPathSegment) }
     val snackbar = remember { SnackbarHostState() }
     val clipboard = LocalClipboardManager.current
     val reduceMotion = remember(context) { reducedMotionEnabled(context) }
@@ -411,15 +427,36 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int) {
     LaunchedEffect(resumeVersion, pendingClaim) {
         if (pendingClaim != null && claimStartedAtResume >= 0 && resumeVersion > claimStartedAtResume) confirmClaimOnReturn = true
     }
+    LaunchedEffect(incomingUri?.toString(), status.unlocked) {
+        val uri = incomingUri
+        if (uri == null || uri.scheme != "claimone" || uri.host != "auth") return@LaunchedEffect
+        onIncomingConsumed()
+        if (!status.unlocked) { message = "Unlock your vault, then start sign-in again."; return@LaunchedEffect }
+        OAuthManager.handleCallback(context, uri).onSuccess { profile ->
+            val existing = accounts.firstOrNull { it.account_type.equals(profile.platform, true) && it.username == profile.accountId }
+            runCatching {
+                NativeVault.saveAccount(AccountSecret(
+                    id = existing?.id ?: UUID.randomUUID().toString(),
+                    accountType = profile.platform,
+                    accountName = profile.displayName.ifBlank { "${profile.platform} account" },
+                    username = profile.accountId,
+                    notes = "Official login · ${profile.platform}",
+                    loggedIn = true,
+                ))
+            }.onSuccess {
+                refreshAccounts(); page = "Accounts"
+                message = if (existing != null) "${profile.platform} account already added · refreshed" else "${profile.platform} connected · ${profile.displayName}"
+            }.onFailure { message = it.message ?: "Could not save ${profile.platform} account" }
+        }.onFailure { message = it.message ?: "Sign-in failed" }
+    }
+    fun startOAuth(providerName: String) {
+        val error = OAuthManager.begin(activity, providerName)
+        if (error != null) message = error
+        else message = "Complete sign-in on the official $providerName page"
+    }
     fun launchProviderLogin(provider: ProviderTemplate) {
-        if (provider.loginUrl.isBlank()) {
-            message = "Add the official sign-in page for this custom account before opening it."
-            return
-        }
-        runCatching { CustomTabsIntent.Builder().setShowTitle(true)
-            .setInitialActivityHeightPx((activity.resources.displayMetrics.heightPixels * 0.82f).toInt(), CustomTabsIntent.ACTIVITY_HEIGHT_ADJUSTABLE)
-            .build().launchUrl(activity, Uri.parse(provider.loginUrl)) }
-            .onFailure { message = "Could not open ${provider.name} sign-in: ${it.message ?: "browser unavailable"}" }
+        if (OAuthManager.supports(provider.name)) { startOAuth(provider.name); return }
+        message = "Official login not available for ${provider.name} yet"
     }
 
     fun confirmLogin(account: AccountSummary) {
@@ -578,6 +615,7 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int) {
                             } },
                             onDelete = { account -> scope.launch { runCatching { NativeVault.deleteAccount(account.id) }.onSuccess { refreshAccounts() }.onFailure { message = it.message } } },
                             onOpen = { openOfficial(context, it) },
+                            onChooseProvider = { methodPickerPlatform = it },
                             onLogin = { loginFlowAccount = it },
                             onClaimFree = { account -> preferredClaimAccountId = account.id; page = "Free"; message = "Choose an offer to claim with ${account.account_type}" },
                             onCopyTotp = { account -> copyTotp(context, account, clipboard) { message = it } },
@@ -724,15 +762,47 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int) {
             account = account,
             onDismiss = { loginFlowAccount = null; claimAfterLogin = null },
             onOpenProvider = { providerTemplate(account.account_type)?.let(::launchProviderLogin) ?: run { message = "No official sign-in page is configured for this account." } },
-            onCopyEmail = { copyText(context, account.username); message = "Email or username copied" },
-            onCopyPassword = {
-                runCatching { NativeVault.loginCredentials(account.id).password }.onSuccess { password ->
-                    if (password.isBlank()) message = "No password saved for this account"
-                    else { copySensitive(context, password); message = "Password copied; clipboard clears after 30 seconds" }
-                }.onFailure { message = it.message ?: "Password unavailable" }
-            },
+            onCopyEmail = { copyText(context, account.username); message = "Account ID copied" },
             onCopyCode = { copyTotp(context, account, clipboard) { message = it } },
             onConfirmLogin = { confirmLogin(account) },
+        )
+    }
+    methodPickerPlatform?.let { platform ->
+        MethodPickerSheet(
+            platform = platform,
+            onDismiss = { methodPickerPlatform = null },
+            onOfficial = { methodPickerPlatform = null; startOAuth(platform) },
+            onWeb = {
+                methodPickerPlatform = null
+                val error = OAuthManager.openOfficialWeb(activity, platform)
+                if (error != null) message = error else {
+                    manualLinkMode = "web"; manualLinkPlatform = platform
+                    message = "Finish signing in on the official $platform page, then link your account here"
+                }
+            },
+            onManual = { methodPickerPlatform = null; manualLinkMode = "manual"; manualLinkPlatform = platform },
+        )
+    }
+    manualLinkPlatform?.let { platform ->
+        val config = platformConfig(platform)
+        if (config != null) ManualLinkSheet(
+            config = config, mode = manualLinkMode,
+            onDismiss = { manualLinkPlatform = null },
+            onLink = { accountId, displayName ->
+                val existing = accounts.firstOrNull { it.account_type.equals(platform, true) && it.username.equals(accountId, true) }
+                if (existing != null) { message = "${config.name} account already added"; manualLinkPlatform = null }
+                else runCatching {
+                    NativeVault.saveAccount(AccountSecret(
+                        id = UUID.randomUUID().toString(), accountType = config.name,
+                        accountName = displayName.ifBlank { "${config.name} · $accountId" },
+                        username = accountId,
+                        notes = if (manualLinkMode == "web") "Web login handoff · session not stored" else "Manual link · public profile only",
+                        loggedIn = true,
+                    ))
+                }.onSuccess {
+                    refreshAccounts(); page = "Accounts"; manualLinkPlatform = null; message = "${config.name} account linked"
+                }.onFailure { message = it.message ?: "Could not link account" }
+            },
         )
     }
     if (showProtectionSheet) {
@@ -1483,21 +1553,20 @@ private fun ProtectionPromptSheet(onDismiss: () -> Unit, onSkip: () -> Unit, onE
 @Composable
 private fun LoginFlowSheet(
     account: AccountSummary, onDismiss: () -> Unit, onOpenProvider: () -> Unit,
-    onCopyEmail: () -> Unit, onCopyPassword: () -> Unit, onCopyCode: () -> Unit, onConfirmLogin: () -> Unit,
+    onCopyEmail: () -> Unit, onCopyCode: () -> Unit, onConfirmLogin: () -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberGatedSheetState(), containerColor = Panel, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         tonalElevation = 0.dp, dragHandle = { SheetDragHandle() }) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Login to ${account.account_type}", color = Ink, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp,
                 maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            Text("Continue on the official sign-in page. Its browser profile keeps your session; Claim One never reads cookies or submits the form.",
+            Text("You will sign in on the official ${account.account_type} website. CLAIM ONE never sees your password.",
                 color = SheetMuted, fontSize = 14.sp, lineHeight = 20.sp)
             Button(onClick = onOpenProvider, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp), shape = RoundedCornerShape(18.dp)) {
                 Icon(Icons.Filled.OpenInBrowser, null); Spacer(Modifier.width(8.dp)); Text("Open official sign-in", maxLines = 1, softWrap = false)
             }
-            CredentialAction(1, "Copy email or username", onCopyEmail)
-            CredentialAction(2, "Copy password", onCopyPassword, enabled = account.has_password)
-            CredentialAction(3, "Copy authenticator code", onCopyCode, enabled = account.has_totp)
+            CredentialAction(1, "Copy account ID or username", onCopyEmail)
+            CredentialAction(2, "Copy authenticator code", onCopyCode, enabled = account.has_totp)
             Text("Paste each item yourself. Never share a code with anyone. CAPTCHA and any sign-in prompts stay with the provider.", color = SheetMuted, fontSize = 12.sp, lineHeight = 18.sp)
             Button(onClick = onConfirmLogin, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp), shape = RoundedCornerShape(18.dp)) {
                 Text("I signed in · confirm status", maxLines = 1, softWrap = false)
@@ -1524,10 +1593,104 @@ private fun CredentialAction(step: Int, label: String, onClick: () -> Unit, enab
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+private fun MethodPickerSheet(platform: String, onDismiss: () -> Unit, onOfficial: () -> Unit, onWeb: () -> Unit, onManual: () -> Unit) {
+    val config = platformConfig(platform) ?: return
+    val recommended = config.recommendedMethod()
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberGatedSheetState(), containerColor = Panel,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), tonalElevation = 0.dp, dragHandle = { SheetDragHandle() }) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Sign in to ${config.name}", color = Ink, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp)
+            Text("Choose a login method", color = SheetMuted, fontSize = 14.sp, lineHeight = 20.sp)
+            LoginMethod.values().forEach { method ->
+                val reason = config.unavailableReason(method)
+                MethodCard(
+                    method = method, unavailableReason = reason, recommended = recommended == method,
+                    onClick = when (method) {
+                        LoginMethod.OFFICIAL -> onOfficial
+                        LoginMethod.WEB -> onWeb
+                        LoginMethod.MANUAL -> onManual
+                        LoginMethod.QR -> ({})
+                    },
+                )
+            }
+            Text("You will sign in on the official ${config.name} website. CLAIM ONE never sees your password.", color = SheetMuted, fontSize = 12.sp, lineHeight = 18.sp)
+            TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)) { Text("Cancel", color = Muted) }
+        }
+    }
+}
+
+@Composable
+private fun MethodCard(method: LoginMethod, unavailableReason: String?, recommended: Boolean, onClick: () -> Unit) {
+    val enabled = unavailableReason == null
+    val icon = when (method) {
+        LoginMethod.OFFICIAL -> Icons.Filled.VerifiedUser
+        LoginMethod.WEB -> Icons.Filled.OpenInBrowser
+        LoginMethod.MANUAL -> Icons.Filled.Edit
+        LoginMethod.QR -> Icons.Filled.QrCode2
+    }
+    val clickModifier = if (enabled) Modifier.springPress(onTap = onClick) else Modifier
+    Surface(
+        color = if (enabled) SurfaceWhite else Panel,
+        shape = RoundedCornerShape(20.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Border),
+        modifier = Modifier.fillMaxWidth().then(clickModifier),
+    ) {
+        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(42.dp).clip(CircleShape).background(Panel), contentAlignment = Alignment.Center) {
+                Icon(icon, null, tint = if (enabled) Ink else Dim, modifier = Modifier.size(20.dp))
+            }
+            Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(method.title, color = if (enabled) Ink else Dim, fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold)
+                    if (recommended && enabled) {
+                        Surface(color = Panel, shape = RoundedCornerShape(50), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+                            Text("Recommended", color = Blue, fontSize = 10.sp, lineHeight = 13.sp, fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp))
+                        }
+                    }
+                }
+                Text(unavailableReason ?: method.subtitle, color = Muted, fontSize = 12.sp, lineHeight = 17.sp, maxLines = 2)
+            }
+            if (enabled) Icon(Icons.Filled.ChevronRight, null, tint = Muted) else Icon(Icons.Filled.Lock, null, tint = Dim, modifier = Modifier.size(16.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ManualLinkSheet(config: PlatformConfig, mode: String, onDismiss: () -> Unit, onLink: (String, String) -> Unit) {
+    val isWeb = mode == "web"
+    var accountId by remember(config.name, mode) { mutableStateOf("") }
+    var displayName by remember(config.name, mode) { mutableStateOf("") }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberGatedSheetState(), containerColor = Panel,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), tonalElevation = 0.dp, dragHandle = { SheetDragHandle() }) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(if (isWeb) "Confirm web login · ${config.name}" else "Manual link · ${config.name}", color = Ink, fontSize = 24.sp, lineHeight = 30.sp,
+                fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp)
+            Text(if (isWeb) "Sign in on the official ${config.name} page in your browser, then return and link the account. No session or token is stored from Web Login."
+                else "Link a public profile without a session or token. No password is asked for or stored.", color = SheetMuted, fontSize = 14.sp, lineHeight = 20.sp)
+            OutlinedTextField(value = accountId, onValueChange = { accountId = it }, modifier = Modifier.fillMaxWidth(),
+                label = { Text(config.manualIdLabel) }, singleLine = true, shape = RoundedCornerShape(16.dp))
+            OutlinedTextField(value = displayName, onValueChange = { displayName = it }, modifier = Modifier.fillMaxWidth(),
+                label = { Text("Display name (optional)") }, singleLine = true, shape = RoundedCornerShape(16.dp))
+            Text("You will sign in on the official ${config.name} website. CLAIM ONE never sees your password.", color = SheetMuted, fontSize = 12.sp, lineHeight = 18.sp)
+            Button(onClick = { onLink(accountId.trim(), displayName.trim()) }, enabled = accountId.isNotBlank(),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp), shape = RoundedCornerShape(18.dp)) {
+                Text(if (isWeb) "Link account" else "Save manual link", maxLines = 1, softWrap = false)
+            }
+            TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)) { Text("Cancel", color = Muted) }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
 private fun AccountsScreen(
     accounts: List<AccountSummary>, onLoginAnywhere: (String) -> Unit, onMyCodes: () -> Unit,
     onCreate: (AccountSecret) -> Unit, onDelete: (AccountSummary) -> Unit,
-    onOpen: (String) -> Unit, onLogin: (AccountSummary) -> Unit, onClaimFree: (AccountSummary) -> Unit,
+    onOpen: (String) -> Unit, onChooseProvider: (String) -> Unit, onLogin: (AccountSummary) -> Unit, onClaimFree: (AccountSummary) -> Unit,
     onCopyTotp: (AccountSummary) -> Unit, onScanTotp: ((String) -> Unit) -> Unit,
 ) {
     var showAdd by remember { mutableStateOf(false) }
@@ -1535,14 +1698,6 @@ private fun AccountsScreen(
     var providerSearch by remember { mutableStateOf("") }
     var editAccount by remember { mutableStateOf<AccountSummary?>(null) }
     var editorProvider by remember { mutableStateOf<ProviderTemplate?>(null) }
-    var deferredProvider by remember { mutableStateOf<ProviderTemplate?>(null) }
-    LaunchedEffect(showAdd, deferredProvider) {
-        if (!showAdd && deferredProvider != null) {
-            delay(250)
-            editorProvider = deferredProvider
-            deferredProvider = null
-        }
-    }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Surface(Modifier.fillMaxWidth(), color = Panel, shape = RoundedCornerShape(24.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
@@ -1590,7 +1745,7 @@ private fun AccountsScreen(
         ) {
             Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Add account", color = Ink, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp)
-                Text("Sign in securely. Your password stays encrypted in this vault.", color = SheetMuted, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 2)
+                Text("You will sign in on the official platform website. CLAIM ONE never sees your password.", color = SheetMuted, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 2)
                 OutlinedTextField(
                     value = providerSearch, onValueChange = { providerSearch = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
                     placeholder = { Text("Search platforms", fontSize = 15.sp, color = SheetMuted) }, leadingIcon = { Icon(Icons.Filled.Search, null, tint = SheetMuted) },
@@ -1601,8 +1756,7 @@ private fun AccountsScreen(
                     items(filteredProviders, key = { it.name }) { provider ->
                         ProviderTile(provider, Modifier.fillMaxWidth().springPress(onTap = {
                             showAdd = false
-                            editAccount = null
-                            deferredProvider = provider
+                            onChooseProvider(provider.name)
                         }))
                     }
                 }
@@ -1806,10 +1960,8 @@ private fun AccountEditor(
     provider: ProviderTemplate, existing: AccountSummary?, onDismiss: () -> Unit,
     onScanTotp: ((String) -> Unit) -> Unit, onSave: (AccountSecret) -> Unit,
 ) {
-    var username by remember(existing?.id, provider.name) { mutableStateOf(existing?.username.orEmpty()) }
     var accountName by remember(existing?.id, provider.name) { mutableStateOf(existing?.account_name.orEmpty()) }
     var nameEdited by remember(existing?.id, provider.name) { mutableStateOf(existing != null) }
-    var password by remember(existing?.id, provider.name) { mutableStateOf("") }
     var totp by remember(existing?.id, provider.name) { mutableStateOf("") }
     var totpError by remember(existing?.id, provider.name) { mutableStateOf(false) }
     var advanced by remember(existing?.id, provider.name) { mutableStateOf(false) }
@@ -1818,25 +1970,16 @@ private fun AccountEditor(
     var period by remember(existing?.id, provider.name) { mutableStateOf((existing?.totp_period ?: 30L).toString()) }
     var algorithmMenu by remember { mutableStateOf(false) }
     val supportsAuthenticator = provider.name != "Steam"
-    val suggestedName = if (username.isBlank()) provider.name else "${provider.name} · ${username.trim()}"
+    val suggestedName = existing?.account_name?.takeIf { it.isNotBlank() } ?: provider.name
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberGatedSheetState(), containerColor = Panel, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         tonalElevation = 0.dp, dragHandle = { SheetDragHandle() }) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(if (existing == null) "Add ${provider.name}" else "Edit account", color = Ink, fontSize = 24.sp, lineHeight = 30.sp,
                 fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            Text("Your login stays with the official provider. Saved details remain in this encrypted vault.", color = SheetMuted, fontSize = 14.sp, lineHeight = 20.sp)
+            Text("Update the saved account label or authenticator setup. CLAIM ONE never asks for or stores your provider password.", color = SheetMuted, fontSize = 14.sp, lineHeight = 20.sp)
             OutlinedTextField(value = if (nameEdited) accountName else suggestedName, onValueChange = { accountName = it; nameEdited = true },
                 modifier = Modifier.fillMaxWidth(), label = { Text("Account name") }, singleLine = true, shape = RoundedCornerShape(16.dp))
-            OutlinedTextField(value = username, onValueChange = { value ->
-                username = value
-                if (!nameEdited) accountName = if (value.isBlank()) provider.name else "${provider.name} · ${value.trim()}"
-            }, modifier = Modifier.fillMaxWidth(), label = { Text("Email or username") }, singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), shape = RoundedCornerShape(16.dp))
-            OutlinedTextField(value = password, onValueChange = { password = it }, modifier = Modifier.fillMaxWidth(),
-                label = { Text("Password (optional)") }, placeholder = { Text("Saved only if you choose to enter it") },
-                singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                shape = RoundedCornerShape(16.dp))
             if (supportsAuthenticator) {
                 Text("Authenticator", color = Ink, fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold)
                 OutlinedButton(onClick = { onScanTotp { scanned -> totp = scanned; totpError = !isValidTotpInput(scanned) } },
@@ -1873,14 +2016,16 @@ private fun AccountEditor(
                 totpError = !validKey
                 val parsedDigits = digits.toIntOrNull() ?: 6
                 val parsedPeriod = period.toLongOrNull() ?: 30L
-                if (username.isBlank() || !validKey || parsedDigits !in listOf(6, 8) || parsedPeriod !in 15L..120L) return@Button
+                if (!validKey || parsedDigits !in listOf(6, 8) || parsedPeriod !in 15L..120L) return@Button
                 onSave(AccountSecret(
                     id = existing?.id ?: UUID.randomUUID().toString(), accountType = provider.name,
-                    accountName = (if (nameEdited) accountName else suggestedName).ifBlank { provider.name }, username = username.trim(),
-                    password = password, totpInput = if (supportsAuthenticator) totp else "", totpAlgorithm = algorithm,
-                    totpDigits = parsedDigits, totpPeriod = parsedPeriod, loggedIn = existing?.logged_in ?: false,
+                    accountName = (if (nameEdited) accountName else suggestedName).ifBlank { provider.name },
+                    username = existing?.username?.ifBlank { provider.name.lowercase() } ?: provider.name.lowercase(),
+                    password = "", totpInput = if (supportsAuthenticator) totp else "", totpAlgorithm = algorithm,
+                    totpDigits = parsedDigits, totpPeriod = parsedPeriod, notes = existing?.notes.orEmpty(),
+                    loggedIn = existing?.logged_in ?: false,
                 ))
-            }, enabled = username.isNotBlank() && !totpError, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp), shape = RoundedCornerShape(18.dp)) {
+            }, enabled = !totpError, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp), shape = RoundedCornerShape(18.dp)) {
                 Text(if (existing == null) "Save account" else "Save changes")
             }
             TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp)) { Text("Cancel", color = Muted) }
