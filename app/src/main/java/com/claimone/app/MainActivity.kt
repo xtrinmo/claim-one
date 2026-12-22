@@ -72,6 +72,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -1116,19 +1117,19 @@ private fun FreeScreen(
             Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp)).background(
                 Brush.linearGradient(
                     colors = listOf(Panel, Color(0xFF1A1A1A), Panel),
-                    startX = shimmer, endX = shimmer + 300f
+                    start = Offset(shimmer, 0f), end = Offset(shimmer + 300f, 0f)
                 )
             ))
             Box(Modifier.fillMaxWidth(.68f).height(18.dp).clip(CircleShape).background(
                 Brush.linearGradient(
                     colors = listOf(Border, Color(0xFF2A2A2A), Border),
-                    startX = shimmer, endX = shimmer + 300f
+                    start = Offset(shimmer, 0f), end = Offset(shimmer + 300f, 0f)
                 )
             ))
             Box(Modifier.fillMaxWidth(.42f).height(14.dp).clip(CircleShape).background(
                 Brush.linearGradient(
                     colors = listOf(Border, Color(0xFF2A2A2A), Border),
-                    startX = shimmer, endX = shimmer + 300f
+                    start = Offset(shimmer, 0f), end = Offset(shimmer + 300f, 0f)
                 )
             ))
             Spacer(Modifier.height(4.dp))
@@ -1136,13 +1137,13 @@ private fun FreeScreen(
                 Box(Modifier.size(width = 88.dp, height = 30.dp).clip(CircleShape).background(
                     Brush.linearGradient(
                         colors = listOf(Panel, Color(0xFF1A1A1A), Panel),
-                        startX = shimmer, endX = shimmer + 300f
+                        start = Offset(shimmer, 0f), end = Offset(shimmer + 300f, 0f)
                     )
                 ))
                 Box(Modifier.size(width = 72.dp, height = 30.dp).clip(CircleShape).background(
                     Brush.linearGradient(
                         colors = listOf(Panel, Color(0xFF1A1A1A), Panel),
-                        startX = shimmer, endX = shimmer + 300f
+                        start = Offset(shimmer, 0f), end = Offset(shimmer + 300f, 0f)
                     )
                 ))
             }
