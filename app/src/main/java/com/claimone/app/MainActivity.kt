@@ -21,12 +21,15 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -618,7 +621,7 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int) {
                             }, { message = it }) }, onLanguageChanged = { isBangla = it }, onMessage = { message = it }, onNavigate = { page = it }, onBackupImported = {
                                 protectionEnabled = false
                                 scope.launch { refreshAccounts() }
-                            }, onExportPassword = { requestExportPassword = true }, onLock = {
+                            }, onLock = {
                                 NativeVault.lock(); status = NativeVault.status(); accounts = emptyList()
                             })
                         else -> HomeScreen(items, accounts, claimed.size, onNavigate = { page = it }, onOffer = { selectedDetail = it })
@@ -1095,34 +1098,35 @@ private fun FreeScreen(
 }
 
 @Composable private fun SkeletonCard() {
-    val shimmer by remember {
-        animateFloatAsState(
-            initialValue = -1f, targetValue = 2f,
-            animationSpec = if (AnimationPreferences.enabled(AnimationPreferences.shimmer)) infiniteRepeatable(
-                animation = androidx.compose.animation.core.tween((1400 * animationDurationScale()).toInt()),
-                repeatMode = RepeatMode.Restart
-            ) else snap(),
-            label = "skeleton-shimmer"
-        )
-    }
+    val transition = rememberInfiniteTransition(label = "skeleton-shimmer")
+    val progress by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = if (AnimationPreferences.enabled(AnimationPreferences.shimmer)) 1f else 0f,
+        animationSpec = if (AnimationPreferences.enabled(AnimationPreferences.shimmer)) infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween((1400 * animationDurationScale()).toInt()),
+            repeatMode = RepeatMode.Restart
+        ) else snap(),
+        label = "skeleton-shimmer-value"
+    )
+    val shimmer = -300f + 1200f * progress
     Surface(shape = RoundedCornerShape(24.dp), color = SurfaceWhite, border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp)).background(
                 Brush.linearGradient(
                     colors = listOf(Panel, Color(0xFF1A1A1A), Panel),
-                    startX = shimmer - 1f, endX = shimmer + 1f
+                    startX = shimmer, endX = shimmer + 300f
                 )
             ))
             Box(Modifier.fillMaxWidth(.68f).height(18.dp).clip(CircleShape).background(
                 Brush.linearGradient(
                     colors = listOf(Border, Color(0xFF2A2A2A), Border),
-                    startX = shimmer - 1f, endX = shimmer + 1f
+                    startX = shimmer, endX = shimmer + 300f
                 )
             ))
             Box(Modifier.fillMaxWidth(.42f).height(14.dp).clip(CircleShape).background(
                 Brush.linearGradient(
                     colors = listOf(Border, Color(0xFF2A2A2A), Border),
-                    startX = shimmer - 1f, endX = shimmer + 1f
+                    startX = shimmer, endX = shimmer + 300f
                 )
             ))
             Spacer(Modifier.height(4.dp))
@@ -1130,13 +1134,13 @@ private fun FreeScreen(
                 Box(Modifier.size(width = 88.dp, height = 30.dp).clip(CircleShape).background(
                     Brush.linearGradient(
                         colors = listOf(Panel, Color(0xFF1A1A1A), Panel),
-                        startX = shimmer - 1f, endX = shimmer + 1f
+                        startX = shimmer, endX = shimmer + 300f
                     )
                 ))
                 Box(Modifier.size(width = 72.dp, height = 30.dp).clip(CircleShape).background(
                     Brush.linearGradient(
                         colors = listOf(Panel, Color(0xFF1A1A1A), Panel),
-                        startX = shimmer - 1f, endX = shimmer + 1f
+                        startX = shimmer, endX = shimmer + 300f
                     )
                 ))
             }
@@ -1357,20 +1361,20 @@ private fun shareOffer(context: Context, item: Giveaway) {
 }
 
 @Composable private fun EmptyCard(title: String, body: String, onRetry: (() -> Unit)? = null) {
-    val float by remember {
-        animateFloatAsState(
-            initialValue = 0f, targetValue = 6f,
-            animationSpec = if (AnimationPreferences.master) infiniteRepeatable(
-                animation = androidx.compose.animation.core.tween((1600 * animationDurationScale()).toInt(), easing = androidx.compose.animation.core.FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ) else snap(),
-            label = "empty-float"
-        )
-    }
+    val floatTransition = rememberInfiniteTransition(label = "empty-float")
+    val float by floatTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = if (AnimationPreferences.master) 6f else 0f,
+        animationSpec = if (AnimationPreferences.master) infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween((1600 * animationDurationScale()).toInt(), easing = androidx.compose.animation.core.FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ) else snap(),
+        label = "empty-float-offset"
+    )
     Surface(color = SurfaceWhite, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth(), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
         Column(Modifier.padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(Icons.Filled.SearchOff, null, tint = Muted,
-                modifier = Modifier.size(28.dp).offset(y = float))
+                modifier = Modifier.size(28.dp).offset(y = float.dp))
             Spacer(Modifier.height(8.dp))
             Text(title, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, lineHeight = 26.sp, letterSpacing = (-0.5).sp)
             Text(body, color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
@@ -1458,7 +1462,7 @@ private fun VaultHealthCard(accounts: List<AccountSummary>) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ProtectionPromptSheet(onDismiss: () -> Unit, onSkip: () -> Unit, onEnable: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetGesturesEnabled = AnimationPreferences.enabled(AnimationPreferences.sheetSpringSwipe), containerColor = Panel, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberGatedSheetState(), containerColor = Panel, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         tonalElevation = 0.dp, dragHandle = { SheetDragHandle() }) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Protect your accounts?", color = Ink, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp)
@@ -1478,7 +1482,7 @@ private fun LoginFlowSheet(
     account: AccountSummary, onDismiss: () -> Unit, onOpenProvider: () -> Unit,
     onCopyEmail: () -> Unit, onCopyPassword: () -> Unit, onCopyCode: () -> Unit, onConfirmLogin: () -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetGesturesEnabled = AnimationPreferences.enabled(AnimationPreferences.sheetSpringSwipe), containerColor = Panel, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberGatedSheetState(), containerColor = Panel, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         tonalElevation = 0.dp, dragHandle = { SheetDragHandle() }) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Login to ${account.account_type}", color = Ink, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.5).sp,
@@ -1576,7 +1580,7 @@ private fun AccountsScreen(
     if (showAdd) {
         val filteredProviders = ACCOUNT_PROVIDERS.filter { it.name.contains(providerSearch, true) }
         ModalBottomSheet(
-            sheetGesturesEnabled = AnimationPreferences.enabled(AnimationPreferences.sheetSpringSwipe),
+            sheetState = rememberGatedSheetState(),
             onDismissRequest = { showAdd = false }, containerColor = Panel,
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), tonalElevation = 0.dp,
             dragHandle = { SheetDragHandle() },
@@ -1629,7 +1633,7 @@ private fun LoginAnywhereSheet(onDismiss: () -> Unit, onOpenProvider: (String) -
         }.getOrNull()
     }
     val context = LocalContext.current
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetGesturesEnabled = AnimationPreferences.enabled(AnimationPreferences.sheetSpringSwipe), containerColor = Panel, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberGatedSheetState(), containerColor = Panel, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         tonalElevation = 0.dp, dragHandle = { SheetDragHandle() }) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1669,6 +1673,15 @@ private fun LoginAnywhereSheet(onDismiss: () -> Unit, onOpenProvider: (String) -
         }
     }
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun rememberGatedSheetState(): SheetState = rememberModalBottomSheetState(
+    skipPartiallyExpanded = false,
+    confirmValueChange = { value ->
+        value != SheetValue.Hidden || AnimationPreferences.enabled(AnimationPreferences.sheetSpringSwipe)
+    },
+)
 
 @Composable
 private fun SheetDragHandle() {
@@ -1803,7 +1816,7 @@ private fun AccountEditor(
     var algorithmMenu by remember { mutableStateOf(false) }
     val supportsAuthenticator = provider.name != "Steam"
     val suggestedName = if (username.isBlank()) provider.name else "${provider.name} · ${username.trim()}"
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Panel, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberGatedSheetState(), containerColor = Panel, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         tonalElevation = 0.dp, dragHandle = { SheetDragHandle() }) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp).padding(bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -2136,7 +2149,7 @@ private fun MoreScreen(store: FreeDataStore, claimedItems: List<Giveaway>, hapti
 private fun SettingsScreen(store: FreeDataStore, hapticsEnabled: Boolean, protectionEnabled: Boolean, language: String,
                            onHapticsChanged: (Boolean) -> Unit, onProtectionToggle: (Boolean) -> Unit,
                            onLanguageChanged: (Boolean) -> Unit, onMessage: (String) -> Unit, onNavigate: (String) -> Unit,
-                           onBackupImported: () -> Unit, onExportPassword: () -> Unit, onLock: () -> Unit) {
+                           onBackupImported: () -> Unit, onLock: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var enabledTypes by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
@@ -2217,7 +2230,7 @@ private fun SettingsScreen(store: FreeDataStore, hapticsEnabled: Boolean, protec
                     Text("Encrypted backup", color = Ink, fontWeight = FontWeight.Bold)
                     Text("Each export uses a separate password you choose. It is not stored by Claim One; keep it separately.", color = Muted, fontSize = 12.sp, lineHeight = 16.sp)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = onExportPassword, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(16.dp)) { Text("Export", maxLines = 1, softWrap = false) }
+                        Button(onClick = { requestExportPassword = true }, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(16.dp)) { Text("Export", maxLines = 1, softWrap = false) }
                         OutlinedButton(onClick = { openBackup.launch(arrayOf("application/json", "text/*")) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(16.dp)) { Text("Import file", maxLines = 1, softWrap = false) }
                     }
                     TextButton(onClick = {

@@ -131,7 +131,9 @@ class PhaseContracts(unittest.TestCase):
         self.assertIn('AnimationPreferences.enabled(AnimationPreferences.springPress)', source)
         self.assertIn('AnimationPreferences.enabled(AnimationPreferences.shimmer)', source)
         self.assertIn('AnimationPreferences.toastStyle == "off"', source)
-        self.assertIn('sheetGesturesEnabled = AnimationPreferences.enabled(AnimationPreferences.sheetSpringSwipe)', source)
+        self.assertIn('value != SheetValue.Hidden || AnimationPreferences.enabled(AnimationPreferences.sheetSpringSwipe)', source)
+        self.assertIn('sheetState = rememberGatedSheetState()', source)
+        self.assertNotIn('sheetGesturesEnabled', source)
         self.assertIn('AnimationPreferences.enabled(AnimationPreferences.pullElastic)', source)
         self.assertIn('AnimationPreferences.save(context, "anim_speed", value)', source)
 
