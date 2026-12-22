@@ -12,7 +12,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
-import android.content.Context
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -27,17 +26,19 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.repeatMode
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.shadow
@@ -213,7 +214,7 @@ private fun animationStiffnessScale(): Float = when (animationSpeed) {
     else -> 1.0f
 }
 
-private fun springSpec(stiffness: Float, dampingRatio: Float): androidx.compose.animation.core.SpringSpec<Float> =
+private fun <T> springSpec(stiffness: Float, dampingRatio: Float): androidx.compose.animation.core.SpringSpec<T> =
     spring(stiffness = stiffness * animationStiffnessScale(), dampingRatio = dampingRatio / animationDurationScale().coerceAtLeast(0.1f))
 
 @Composable
@@ -230,7 +231,6 @@ private fun Modifier.springPress(enabled: Boolean = true, reducedMotion: Boolean
                     scope.launch { scale.animateTo(1f, spring(stiffness = 420f, dampingRatio = 0.58f)) }
                     if (released) onTap()
                 },
-                onCancel = { scope.launch { scale.animateTo(1f, spring(stiffness = 420f, dampingRatio = 0.58f)) } },
             )
         }
         .graphicsLayer(scaleX = scale.value, scaleY = scale.value)
@@ -1100,7 +1100,7 @@ private fun FreeScreen(
             initialValue = -1f, targetValue = 2f,
             animationSpec = if (AnimationPreferences.enabled(AnimationPreferences.shimmer)) infiniteRepeatable(
                 animation = androidx.compose.animation.core.tween((1400 * animationDurationScale()).toInt()),
-                repeatMode = repeatMode.Restart
+                repeatMode = RepeatMode.Restart
             ) else snap(),
             label = "skeleton-shimmer"
         )
@@ -1362,7 +1362,7 @@ private fun shareOffer(context: Context, item: Giveaway) {
             initialValue = 0f, targetValue = 6f,
             animationSpec = if (AnimationPreferences.master) infiniteRepeatable(
                 animation = androidx.compose.animation.core.tween((1600 * animationDurationScale()).toInt(), easing = androidx.compose.animation.core.FastOutSlowInEasing),
-                repeatMode = repeatMode.Reverse
+                repeatMode = RepeatMode.Reverse
             ) else snap(),
             label = "empty-float"
         )
