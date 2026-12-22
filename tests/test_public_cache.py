@@ -40,14 +40,91 @@ class PublicCacheTests(unittest.TestCase):
         self.assertEqual(rows[0]["source"], "Epic Games Store")
         self.assertEqual(rows[0]["claim_url"], "https://store.epicgames.com/p/free-epic-game")
 
-    def test_cheapshark_includes_free_and_90_percent_deals_with_direct_steam_url(self):
-        rows = CACHE.normalize_cheapshark([
-            {"dealID": "free", "title": "Free on Steam", "storeID": "1", "salePrice": "0", "normalPrice": "20", "savings": "100", "steamAppID": "123"},
-            {"dealID": "deep", "title": "Deep Sale", "storeID": "1", "salePrice": "0.99", "normalPrice": "20", "savings": "95", "steamAppID": "456"},
-            {"dealID": "ordinary", "title": "Ordinary Sale", "storeID": "1", "salePrice": "5", "normalPrice": "10", "savings": "50", "steamAppID": "789"},
-        ], {"1": "Steam"})
-        self.assertEqual([row["title"] for row in rows], ["Free on Steam", "Deep Sale"])
-        self.assertEqual(rows[1]["claim_url"], "https://store.steampowered.com/app/456/")
+    @staticmethod
+    def steam_row(app_id: str, title: str, discount: int, original: str, final: str) -> str:
+        return f"""<a href="https://store.steampowered.com/app/{app_id}/{title.replace(' ', '_')}/?snr=1_7_7_2300_150_1"
+            data-ds-appid="{app_id}" data-ds-itemkey="App_{app_id}" class="search_result_row">
+            <div class="search_capsule"><img src="https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{app_id}/capsule.jpg"></div>
+            <div class="responsive_search_name_combined"><div class="search_name"><span class="title">{title}</span></div></div>
+            <div class="discount_block search_discount_block" data-discount="{discount}">
+                <div class="discount_pct">-{discount}%</div>
+                <div class="discount_prices"><div class="discount_original_price">{original}</div><div class="discount_final_price">{final}</div></div>
+            </div></a>"""
+
+    def test_steam_parser_keeps_75_percent_and_free_offers_with_direct_urls(self):
+        document = "".join([
+            self.steam_row("10", "Shallow Sale", 35, "$59.99", "$38.99"),
+            self.steam_row("11", "Quarter Price", 75, "$19.99", "$5.00"),
+            self.steam_row("12", "Free Steam Game", 100, "$9.99", "$0.00"),
+        ])
+        rows = CACHE.normalize_steam(document)
+        self.assertEqual([row["title"] for row in rows], ["Quarter Price", "Free Steam Game"])
+        self.assertEqual(rows[0]["platform_key"], "steam")
+        self.assertEqual(rows[0]["platform_label"], "Steam")
+        self.assertEqual(rows[0]["discount_percent"], 75)
+        self.assertEqual(rows[0]["normal_price"], "$19.99")
+        self.assertEqual(rows[0]["deal_price"], "$5.00")
+        self.assertEqual(rows[0]["claim_url"], "https://store.steampowered.com/app/11/")
+        self.assertEqual(rows[0]["open_giveaway_url"], "https://store.steampowered.com/app/11/")
+        self.assertEqual(rows[1]["discount_percent"], 100)
+        self.assertEqual(rows[1]["offer_kind"], "Free game")
+        self.assertTrue(rows[1]["image"].startswith("https://shared.akamai.steamstatic.com/"))
+
+    def test_steam_rows_walk_pages_until_a_short_page(self):
+        def doc(start: int, count: int) -> dict:
+            return {"results_html": "".join(self.steam_row(str(start + i), f"Game {start + i}", 80, "$20.00", "$4.00") for i in range(count))}
+        calls = []
+        def fake(url, source):
+            calls.append(url)
+            page = len(calls)
+            return doc(page * 1000, 100 if page < 3 else 7)
+        with patch.object(CACHE, "polite_json", side_effect=fake):
+            rows = CACHE.steam_rows()
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(rows), 207)
+        self.assertTrue(all("sort_by=Price_ASC" in url for url in calls))
+        self.assertTrue(all("start=" in url for url in calls))
+
+    def test_gog_parser_keeps_75_percent_and_builds_direct_store_links(self):
+        products = [
+            {"id": "1", "title": "Deep GOG Game", "storeLink": "https://www.gog.com/en/game/deep", "coverHorizontal": "https://images.gog-statics.com/deep.png",
+             "price": {"discount": "-90%", "finalMoney": {"amount": "1.99"}, "baseMoney": {"amount": "19.99"}}, "releaseDate": "2020.01.02"},
+            {"id": "2", "title": "Shallow GOG Game", "storeLink": "https://www.gog.com/en/game/shallow",
+             "price": {"discount": "-74%", "finalMoney": {"amount": "5.20"}, "baseMoney": {"amount": "19.99"}}},
+            {"id": "3", "title": "Free GOG Game", "storeLink": "https://www.gog.com/en/game/free",
+             "price": {"discount": "-100%", "finalMoney": {"amount": "0.00"}, "baseMoney": {"amount": "9.99"}}},
+        ]
+        rows = CACHE.normalize_gog(products)
+        self.assertEqual([row["title"] for row in rows], ["Deep GOG Game", "Free GOG Game"])
+        self.assertEqual(rows[0]["platform_key"], "gog")
+        self.assertEqual(rows[0]["discount_percent"], 90)
+        self.assertEqual(rows[0]["claim_url"], "https://www.gog.com/en/game/deep")
+        self.assertEqual(rows[0]["deal_price"], "$1.99")
+        self.assertEqual(rows[0]["normal_price"], "$19.99")
+        self.assertEqual(rows[1]["discount_percent"], 100)
+        self.assertEqual(rows[1]["offer_kind"], "Free game")
+
+    def test_gog_rows_stop_after_crossing_the_discount_threshold(self):
+        def products(page: int, deep: int, shallow: int) -> list[dict]:
+            rows = []
+            for index in range(deep):
+                rows.append({"id": f"{page}-{index}", "title": f"Game {page}-{index}", "storeLink": f"https://www.gog.com/en/game/g{page}{index}",
+                             "price": {"discount": "-90%", "finalMoney": {"amount": "1.00"}, "baseMoney": {"amount": "10.00"}}})
+            for index in range(shallow):
+                rows.append({"id": f"{page}-s{index}", "title": f"Shallow {page}-{index}", "storeLink": f"https://www.gog.com/en/game/s{page}{index}",
+                             "price": {"discount": "-70%", "finalMoney": {"amount": "3.00"}, "baseMoney": {"amount": "10.00"}}})
+            return rows
+        calls = []
+        def fake(url, source):
+            calls.append(url)
+            if len(calls) == 1:
+                return {"products": products(len(calls), CACHE.GOG_PAGE_SIZE, 0)}
+            return {"products": products(len(calls), CACHE.GOG_PAGE_SIZE - 1, 1)}
+        with patch.object(CACHE, "polite_json", side_effect=fake):
+            rows = CACHE.gog_rows()
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(rows), CACHE.GOG_PAGE_SIZE * 2 - 1)
+        self.assertTrue(all("order=desc:discount" in url for url in calls))
 
     def test_expired_records_removed_and_duplicates_merge_by_title_platform(self):
         expired = {"id": "old", "title": "Expired Game", "platforms": "Steam", "end_date": "2000-01-01", "source": "GamerPower"}
@@ -76,22 +153,6 @@ class PublicCacheTests(unittest.TestCase):
         self.assertFalse(CACHE.safe_public_https("https://example.local/feed.xml"))
         self.assertTrue(CACHE.safe_public_https("https://example.test/feed.xml"))
 
-    def test_cheapshark_includes_75_percent_threshold_and_other_store_platforms(self):
-        rows = CACHE.normalize_cheapshark([
-            {"dealID": "d75", "title": "Quarter Price", "storeID": "7", "salePrice": "5", "normalPrice": "20", "savings": "75"},
-            {"dealID": "d74", "title": "Too Small", "storeID": "7", "salePrice": "5.2", "normalPrice": "20", "savings": "74"},
-            {"dealID": "d95", "title": "Deep GOG Deal", "storeID": "7", "salePrice": "1", "normalPrice": "20", "savings": "95"},
-            {"dealID": "dfree", "title": "Free Fanatical", "storeID": "15", "salePrice": "0", "normalPrice": "10", "savings": "100"},
-        ], {"7": "GOG", "15": "Fanatical"})
-        self.assertEqual([row["title"] for row in rows], ["Quarter Price", "Deep GOG Deal", "Free Fanatical"])
-        self.assertEqual(rows[0]["platform_key"], "gog")
-        self.assertEqual(rows[0]["platform_label"], "GOG")
-        self.assertEqual(rows[0]["discount_percent"], 75)
-        self.assertEqual(rows[2]["platform_key"], "other")
-        self.assertEqual(rows[2]["platform_label"], "Fanatical")
-        self.assertTrue(rows[2]["claim_url"].startswith("https://www.cheapshark.com/redirect?dealID="))
-        self.assertEqual(rows[2]["offer_kind"], "Free game")
-
     def test_multi_platform_offer_expands_and_dedupes_per_platform(self):
         rows = CACHE.normalize_gamerpower([{
             "id": 77, "title": "Shared Game", "worth": "$19.99", "platforms": "PC, Steam, Playstation 5, Xbox Series X|S, Android, iOS",
@@ -101,34 +162,10 @@ class PublicCacheTests(unittest.TestCase):
         self.assertEqual(keys, ["other", "playstation", "steam", "xbox"])
         self.assertEqual(len({row["id"] for row in rows}), 4)
         self.assertTrue(all(row["discount_percent"] == 100 for row in rows))
-        gog = {"id": "sale", "title": "Same Game", "platforms": "Steam", "source": "CheapShark", "platform_key": "steam", "platform_label": "Steam", "discount_percent": 90, "end_date": "N/A"}
+        gog = {"id": "sale", "title": "Same Game", "platforms": "Steam", "source": "Steam", "platform_key": "steam", "platform_label": "Steam", "discount_percent": 90, "end_date": "N/A"}
         epic = {"id": "epic:1", "title": "Same Game", "platforms": "Epic", "source": "Epic Games Store", "platform_key": "epic", "platform_label": "Epic Games Store", "discount_percent": 100, "end_date": "N/A"}
-        merged, _ = CACHE.merge_offers({"CheapShark": [gog], "Epic Games Store": [epic]})
+        merged, _ = CACHE.merge_offers({"Steam": [gog], "Epic Games Store": [epic]})
         self.assertEqual(sorted(row["platform_key"] for row in merged), ["epic", "steam"])
-
-    def test_cheapshark_paginates_every_store_until_below_threshold(self):
-        stores = [{"storeID": "1", "storeName": "Steam", "isActive": 1}, {"storeID": "7", "storeName": "GOG", "isActive": 1}, {"storeID": "99", "storeName": "Dead", "isActive": 0}]
-        def make_row(page, index, savings):
-            return {"dealID": f"{page}-{index}", "title": f"Game {page}-{index}", "storeID": "1", "salePrice": "1", "normalPrice": "20", "savings": str(savings), "thumb": ""}
-        calls = []
-        def fake_request(url):
-            calls.append(url)
-            if url == CACHE.CHEAPSHARK_STORES_URL:
-                return stores
-            if "storeID=1" in url and "pageNumber=0" in url:
-                return [make_row(0, i, 80) for i in range(CACHE.CHEAPSHARK_PAGE_SIZE)]
-            if "storeID=1" in url and "pageNumber=1" in url:
-                return [make_row(1, 0, 70)]
-            if "storeID=7" in url and "pageNumber=0" in url:
-                return [make_row(7, 0, 90)]
-            return []
-        with patch.object(CACHE, "cheapshark_request", side_effect=fake_request):
-            rows = CACHE.cheapshark_rows()
-        self.assertTrue(any("storeID=1" in url and "pageNumber=0" in url for url in calls))
-        self.assertTrue(any("storeID=1" in url and "pageNumber=1" in url for url in calls))
-        self.assertTrue(any("storeID=7" in url for url in calls))
-        self.assertFalse(any("storeID=99" in url for url in calls))
-        self.assertEqual(len(rows), CACHE.CHEAPSHARK_PAGE_SIZE + 1)
 
     def test_empty_invalid_records_are_dropped(self):
         self.assertEqual(CACHE.normalize_gamerpower([{}, {"id": 1}, {"title": "Missing id"}]), [])

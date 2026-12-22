@@ -4,7 +4,7 @@
 
 ```text
 GitHub Actions — public data only
-  GamerPower + Epic public catalog + CheapShark + FreeToGame + configured HTTPS RSS
+  GamerPower + Epic public catalog + Steam specials + GOG catalog + FreeToGame + configured HTTPS RSS
       -> normalize, expiry-filter, resolve public redirects, deduplicate
       -> GitHub Pages giveaways.json
                               |
@@ -22,8 +22,8 @@ Kotlin owns navigation, forms, offer/network state, image loading, notifications
 ## Offer pipeline
 
 1. `.github/workflows/public-data.yml` runs every three hours or on source-pipeline changes. It fetches public, unauthenticated endpoints only.
-2. The cache normalizes GamerPower (all returned platforms/types), Epic's official free-game promotions, CheapShark 100%-free and 75%+ discounted deals, FreeToGame games, and configured RSS. CheapShark requests paginate every active store until the savings threshold is crossed. Multi-platform records expand into one listing per platform; expired offers are dropped; duplicates merge by normalized title plus platform label.
-3. Public redirects are followed in CI to direct store pages where the endpoint allows it. For example, a Steam `steamAppID` yields its direct Steam store page. CheapShark does not publish direct store URLs for every store, so non-Steam deals keep CheapShark's public `dealID` redirect as a browser handoff; the destination is the store's own page and Claim One never reads or automates it. Aggregator pages are never treated as owned/claimed state.
+2. The cache normalizes GamerPower (all returned platforms/types), Epic's official free-game promotions, Steam's specials search page (price-ordered walk), GOG's catalog API ordered by discount, FreeToGame games, and configured RSS. Steam and GOG requests share a per-host rate limiter with 429 backoff; GOG stops at the first page whose discount crosses below 75%, Steam stops on a short page or when the bounded page budget is reached. Multi-platform records expand into one listing per platform; expired offers are dropped; duplicates merge by normalized title plus platform label.
+3. Steam, GOG, and Epic rows carry direct first-party store URLs. GamerPower redirects are followed in CI and only accepted when the final URL is a recognized storefront; other links stay informational. Aggregator pages are never treated as owned/claimed state.
 4. CI prints each source count and the total after expiry filtering and deduplication. The output remains a stable JSON array for Android.
 5. The app downloads Pages JSON as the authoritative feed and replaces DataStore only with a valid non-empty result. On failures it retains the last valid non-expired cache and displays the offline/source-error banner with the saved count; it does not silently swap in a smaller partial source. Without a cache, the screen shows a retryable error state.
 6. Cover URLs must be HTTPS. Coil provides memory/disk caching; failed images get a title-initial placeholder and a retry control. Debug builds log image failures and offer-source counts.

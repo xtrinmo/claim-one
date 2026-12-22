@@ -1326,7 +1326,7 @@ private fun platformIcon(value: String): ImageVector = when (value.trim().lowerc
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         PlatformBadge(item)
                         OfferTag(item.displayType())
-                        OfferTag(item.source.ifBlank { "Public source" })
+                        if (!item.source.equals(item.platformLabel(), true) && !item.source.equals(item.platforms, true)) OfferTag(item.source.ifBlank { "Public source" })
                     }
                 }
                 val saveSource = remember { MutableInteractionSource() }
@@ -1444,7 +1444,10 @@ private fun Giveaway.expiryEpochMillis(): Long? {
 }
 
 private fun Giveaway.expiryLabel(): String {
-    val expiry = expiryEpochMillis() ?: return "No expiry published"
+    val expiry = expiryEpochMillis()
+    if (expiry == null) {
+        return if (end_date.isBlank()) "Limited-time sale · end not published" else "No fixed end date published"
+    }
     val remaining = expiry - System.currentTimeMillis()
     if (remaining <= 0) return "Expired"
     val absolute = java.time.Instant.ofEpochMilli(expiry).atZone(java.time.ZoneId.systemDefault())
@@ -1462,7 +1465,8 @@ private fun Giveaway.expiryLabel(): String {
         Column(Modifier.heightIn(max = 570.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             CoverImage(item, Modifier.fillMaxWidth().height(190.dp).clip(RoundedCornerShape(12.dp)))
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                PlatformBadge(item); OfferTag(item.displayType()); OfferTag(item.source.ifBlank { "Public source" })
+                PlatformBadge(item); OfferTag(item.displayType())
+                if (!item.source.equals(item.platformLabel(), true) && !item.source.equals(item.platforms, true)) OfferTag(item.source.ifBlank { "Public source" })
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Surface(color = Panel, shape = RoundedCornerShape(50), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {

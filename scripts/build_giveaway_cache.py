@@ -9,6 +9,7 @@ expired offers are removed, and duplicates are merged per game + platform.
 from __future__ import annotations
 
 import concurrent.futures
+import html
 import http.client
 import json
 import re
@@ -27,13 +28,15 @@ ROOT = Path(__file__).resolve().parents[1]
 USER_AGENT = "Mozilla/5.0 (compatible; ClaimOne-public-cache/1.0; +https://github.com/xtrinmo/claim-one)"
 GAMERPOWER_URL = "https://www.gamerpower.com/api/giveaways"
 EPIC_URL = "https://store-site-backend-static.ak.epicgames.com/freeGamesPromotions?locale=en-US&country=US&allowCountries=US"
-CHEAPSHARK_URL = "https://www.cheapshark.com/api/1.0/deals"
-CHEAPSHARK_STORES_URL = "https://www.cheapshark.com/api/1.0/stores"
 FREETOGAME_URL = "https://www.freetogame.com/api/games"
+STEAM_SEARCH_URL = "https://store.steampowered.com/search/results/"
+GOG_CATALOG_URL = "https://catalog.gog.com/v1/catalog"
 MIN_DISCOUNT_PERCENT = 75
-MAX_PAGE = 50
-CHEAPSHARK_PAGE_SIZE = 60
-CHEAPSHARK_MIN_INTERVAL = 1.0
+STEAM_PAGE_SIZE = 100
+STEAM_MAX_PAGES = 40
+GOG_PAGE_SIZE = 48
+GOG_MAX_PAGES = 90
+STORE_MIN_INTERVAL = 1.05
 MIDDLEMAN_HOSTS = {"gamerpower.com", "www.gamerpower.com", "cheapshark.com", "www.cheapshark.com", "freetogame.com", "www.freetogame.com"}
 STORE_HOSTS = {
     "store.steampowered.com", "store.epicgames.com", "gog.com", "humblebundle.com",
@@ -47,8 +50,9 @@ TOP_PLATFORMS = {
     "playstation": "PlayStation",
 }
 
-_cheapshark_lock = threading.Lock()
-_cheapshark_last_request = [0.0]
+_source_guard = threading.Lock()
+_source_locks: dict[str, threading.Lock] = {}
+_source_last_request: dict[str, float] = {}
 
 
 def fetch(url: str, accept: str = "application/json", timeout: int = 30) -> bytes:
@@ -272,141 +276,190 @@ def normalize_epic(payload: dict) -> list[dict]:
     return result
 
 
-def qualifies_cheapshark(row: dict) -> bool:
-    try:
-        sale = float(row.get("salePrice", "-1"))
-        savings = float(row.get("savings", "0"))
-    except (TypeError, ValueError):
-        return False
-    return sale == 0 or savings >= MIN_DISCOUNT_PERCENT
+def _store_lock(source: str) -> threading.Lock:
+    with _source_guard:
+        if source not in _source_locks:
+            _source_locks[source] = threading.Lock()
+        return _source_locks[source]
 
 
-def normalize_cheapshark(rows: list[dict], store_names: dict[str, str]) -> list[dict]:
-    result = []
-    for row in rows:
-        if not isinstance(row, dict) or not row.get("title") or not qualifies_cheapshark(row):
-            continue
+def polite_json(url: str, source: str, retries: int = 4) -> object | None:
+    """Fetch JSON from a public storefront with per-host spacing and 429 backoff.
+
+    A missing page stops only that source; offers already collected stay valid.
+    """
+    lock = _store_lock(source)
+    last_error: Exception | None = None
+    for attempt in range(retries):
+        with lock:
+            wait = _source_last_request.get(source, 0.0) + STORE_MIN_INTERVAL - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            _source_last_request[source] = time.monotonic()
         try:
-            sale = float(row.get("salePrice", "0"))
-            normal = float(row.get("normalPrice", "0"))
-            savings = float(row.get("savings", "0"))
-        except (TypeError, ValueError):
+            return json.loads(fetch(url))
+        except urllib.error.HTTPError as error:
+            last_error = error
+            if error.code == 429 and attempt < retries - 1:
+                time.sleep(15 * (attempt + 1))
+                continue
+            if 500 <= error.code < 600 and attempt < retries - 1:
+                time.sleep(3 * (attempt + 1))
+                continue
+            break
+        except (urllib.error.URLError, TimeoutError, ValueError, OSError, http.client.HTTPException) as error:
+            last_error = error
+            if attempt < retries - 1:
+                time.sleep(3 * (attempt + 1))
+                continue
+            break
+    print(f"{source} source skipped: {last_error}", file=sys.stderr)
+    return None
+
+
+def price_amount(value: object) -> float:
+    match = re.search(r"(\d+(?:\.\d{1,2})?)", str(value or ""))
+    if not match:
+        return 0.0
+    try:
+        return float(match.group(1))
+    except ValueError:
+        return 0.0
+
+
+def strip_tags(value: str) -> str:
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", value or "")).split())
+
+
+def normalize_steam(document: str) -> list[dict]:
+    """Parse Steam's own specials search results into claimable deal rows.
+
+    Steam publishes direct app URLs, current and regular prices, the discount
+    badge and artwork in one search response, so no aggregator redirect is
+    involved.
+    """
+    result: list[dict] = []
+    blocks = re.split(r'(?=<a\s+href="https://store\.steampowered\.com/app/)', document or "")
+    for block in blocks:
+        app = re.search(r'/app/(\d+)/', block)
+        if not app:
             continue
-        store = store_names.get(str(row.get("storeID", "")), "")
-        platform_key, platform_label = store_platform(store)
-        app_id = str(row.get("steamAppID", "") or "")
-        direct = ""
-        if platform_key == "steam" and app_id.isdigit():
-            direct = f"https://store.steampowered.com/app/{app_id}/"
-        deal_id = urllib.parse.quote(str(row.get("dealID", "")), safe="")
-        redirect_url = f"https://www.cheapshark.com/redirect?dealID={deal_id}" if deal_id else ""
-        claim_url = direct or redirect_url
-        discount = 100 if sale == 0 else min(100, int(round(savings)))
-        title = str(row["title"]).strip()
-        offer_kind = offer_kind_for(title, "Free game" if sale == 0 else "Deal")
+        closing = block.find("</a>")
+        if closing == -1:
+            continue
+        block = block[: closing + 4]
+        title_match = re.search(r'<span class="title">(.*?)</span>', block, re.S)
+        title = strip_tags(title_match.group(1)) if title_match else ""
+        if not title:
+            continue
+        discount_match = re.search(r'data-discount="(\d+)"', block)
+        final_match = re.search(r'<div class="discount_final_price">(.*?)</div>', block, re.S)
+        original_match = re.search(r'<div class="discount_original_price">(.*?)</div>', block, re.S)
+        discount = int(discount_match.group(1)) if discount_match else 0
+        sale = price_amount(strip_tags(final_match.group(1))) if final_match else 0.0
+        original = price_amount(strip_tags(original_match.group(1))) if original_match else 0.0
+        if discount < MIN_DISCOUNT_PERCENT and not (sale == 0 and original > 0):
+            continue
+        if sale == 0 and original > 0:
+            discount = 100
+        image_match = re.search(r'<img src="([^"]+)"', block)
+        image = secure_image(image_match.group(1)) if image_match else ""
+        app_id = app.group(1)
+        direct = f"https://store.steampowered.com/app/{app_id}/"
         result.append({
-            "id": f"cheapshark:{row.get('dealID', row.get('gameID', title))}", "title": title,
-            "worth": f"${normal:.2f}" if normal > 0 else "FREE",
-            "normal_price": f"${normal:.2f}" if normal > 0 else "",
-            "thumbnail": secure_image(row.get("thumb", "")), "image": secure_image(row.get("thumb", "")),
-            "description": f"{store or 'Store'} offer: ${sale:.2f} (regular price ${normal:.2f}, {discount}% off).",
-            "instructions": "Verify the final price on the official store page before claiming.",
-            "open_giveaway_url": redirect_url, "published_date": "",
-            "type": "Game", "platforms": platform_label, "platform_key": platform_key, "platform_label": platform_label,
-            "end_date": "N/A", "status": "Active", "gamerpower_url": "", "source": "CheapShark",
-            "code": "", "claim_url": claim_url, "discount_percent": discount,
-            "deal_price": f"${sale:.2f}", "offer_kind": offer_kind,
+            "id": f"steam:{app_id}", "title": title,
+            "worth": f"${original:.2f}" if original > 0 else "FREE",
+            "normal_price": f"${original:.2f}" if original > 0 else "",
+            "deal_price": f"${sale:.2f}",
+            "thumbnail": image, "image": image,
+            "description": f"Steam sale: {discount}% off. Sale pricing and availability can change; confirm on the official Steam page.",
+            "instructions": "Open the official Steam page to buy or add the game to your library.",
+            "open_giveaway_url": direct, "published_date": "",
+            "type": "Game", "platforms": "Steam", "platform_key": "steam", "platform_label": "Steam",
+            "end_date": "", "status": "Active", "gamerpower_url": "", "source": "Steam",
+            "code": "", "claim_url": direct, "discount_percent": discount,
+            "offer_kind": "Free game" if sale == 0 else "Deal",
         })
     return result
 
 
-def cheapshark_request(url: str, retries: int = 3) -> list:
-    """Rate-limited CheapShark request with polite backoff on 429/timeouts."""
-    last_error: Exception | None = None
-    for attempt in range(retries):
-        with _cheapshark_lock:
-            wait = _cheapshark_last_request[0] + CHEAPSHARK_MIN_INTERVAL - time.monotonic()
-            if wait > 0:
-                time.sleep(wait)
-            _cheapshark_last_request[0] = time.monotonic()
-        try:
-            payload = json.loads(fetch(url))
-            return payload if isinstance(payload, list) else []
-        except urllib.error.HTTPError as error:
-            last_error = error
-            if error.code == 429 and attempt < retries - 1:
-                time.sleep(10 * (attempt + 1))
-                continue
-            if 500 <= error.code < 600 and attempt < retries - 1:
-                time.sleep(1.5 * (attempt + 1))
-                continue
+def steam_rows() -> list[dict]:
+    """Walk Steam's specials search until the price-ordered pages run out."""
+    rows: list[dict] = []
+    seen: set[str] = set()
+    for page in range(STEAM_MAX_PAGES):
+        url = (f"{STEAM_SEARCH_URL}?query&start={page * STEAM_PAGE_SIZE}&count={STEAM_PAGE_SIZE}"
+               "&dynamic_data=&snr=1_7_7_7000_7&infinite=1&specials=1&cc=US&l=en&sort_by=Price_ASC")
+        payload = polite_json(url, "Steam")
+        if not isinstance(payload, dict):
             break
-        except (urllib.error.URLError, TimeoutError, ValueError, OSError) as error:
-            last_error = error
-            if attempt < retries - 1:
-                time.sleep(1.5 * (attempt + 1))
-                continue
+        document = str(payload.get("results_html") or "")
+        for row in normalize_steam(document):
+            if row["id"] not in seen:
+                seen.add(row["id"])
+                rows.append(row)
+        if len(re.findall(r"data-ds-appid=", document)) < STEAM_PAGE_SIZE:
             break
-    print(f"CheapShark request skipped: {last_error}", file=sys.stderr)
-    return []
+    return rows
 
 
-def cheapshark_rows() -> list[dict]:
-    store_names: dict[str, str] = {}
-    active_stores: list[str] = []
-    stores = cheapshark_request(CHEAPSHARK_STORES_URL)
-    for item in stores:
-        if not isinstance(item, dict):
+def gog_discount(product: dict) -> int:
+    price = product.get("price") or {}
+    digits = re.sub(r"[^0-9]", "", str(price.get("discount") or ""))
+    return int(digits) if digits else 0
+
+
+def normalize_gog(products: list[dict]) -> list[dict]:
+    result: list[dict] = []
+    for product in products:
+        if not isinstance(product, dict):
             continue
-        store_id = str(item.get("storeID", ""))
-        if store_id:
-            store_names[store_id] = str(item.get("storeName", ""))
-        if item.get("isActive") == 1 and store_id:
-            active_stores.append(store_id)
-    if not active_stores:
-        print("CheapShark stores unavailable; using global savings feed", file=sys.stderr)
+        title = str(product.get("title") or "").strip()
+        link = https_url(product.get("storeLink", ""))
+        price = product.get("price") or {}
+        discount = gog_discount(product)
+        if not title or not link or discount < MIN_DISCOUNT_PERCENT:
+            continue
+        sale = price_amount((price.get("finalMoney") or {}).get("amount", price.get("final")))
+        original = price_amount((price.get("baseMoney") or {}).get("amount", price.get("base")))
+        if sale == 0:
+            discount = 100
+        image = secure_image(product.get("coverHorizontal") or product.get("coverVertical") or product.get("logo") or "")
+        result.append({
+            "id": f"gog:{product.get('id') or title}", "title": title,
+            "worth": f"${original:.2f}" if original > 0 else "FREE",
+            "normal_price": f"${original:.2f}" if original > 0 else "",
+            "deal_price": f"${sale:.2f}",
+            "thumbnail": image, "image": image,
+            "description": f"GOG sale: {discount}% off. DRM-free. Sale pricing and availability can change; confirm on the official GOG page.",
+            "instructions": "Open the official GOG page to buy the game.",
+            "open_giveaway_url": link, "published_date": str(product.get("releaseDate") or "").replace(".", "-"),
+            "type": "Game", "platforms": "GOG", "platform_key": "gog", "platform_label": "GOG",
+            "end_date": "", "status": "Active", "gamerpower_url": "", "source": "GOG",
+            "code": "", "claim_url": link, "discount_percent": discount,
+            "offer_kind": "Free game" if sale == 0 else "Deal",
+        })
+    return result
 
-    def scan_store(store_id: str) -> list[dict]:
-        deals: list[dict] = []
-        for page in range(MAX_PAGE + 1):
-            url = (f"{CHEAPSHARK_URL}?storeID={store_id}&pageNumber={page}"
-                   f"&pageSize={CHEAPSHARK_PAGE_SIZE}&sortBy=Savings&desc=0")
-            payload = cheapshark_request(url)
-            if not payload:
-                break
-            deals.extend(payload)
-            last = payload[-1] if isinstance(payload[-1], dict) else {}
-            try:
-                last_savings = float(last.get("savings", "0"))
-            except (TypeError, ValueError):
-                last_savings = 0.0
-            if last_savings < MIN_DISCOUNT_PERCENT:
-                break
-            if len(payload) < CHEAPSHARK_PAGE_SIZE:
-                break
-        return deals
 
-    deals: list[dict] = []
-    if active_stores:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-            for store_deals in pool.map(scan_store, active_stores):
-                deals.extend(store_deals)
-    else:
-        # Fallback: the global savings-sorted feed still reaches the deepest deals.
-        for page in range(MAX_PAGE + 1):
-            url = f"{CHEAPSHARK_URL}?pageNumber={page}&pageSize={CHEAPSHARK_PAGE_SIZE}&sortBy=Savings&desc=0"
-            payload = cheapshark_request(url)
-            if not payload:
-                break
-            deals.extend(payload)
-            last = payload[-1] if isinstance(payload[-1], dict) else {}
-            try:
-                last_savings = float(last.get("savings", "0"))
-            except (TypeError, ValueError):
-                last_savings = 0.0
-            if last_savings < MIN_DISCOUNT_PERCENT:
-                break
-    return normalize_cheapshark(deals, store_names)
+def gog_rows() -> list[dict]:
+    """Walk GOG's catalog ordered by discount until the 75% threshold is crossed."""
+    rows: list[dict] = []
+    for page in range(1, GOG_MAX_PAGES + 1):
+        url = (f"{GOG_CATALOG_URL}?limit={GOG_PAGE_SIZE}&order=desc:discount"
+               f"&productType=in:game,pack&page={page}&countryCode=US&locale=en-US&currencyCode=USD")
+        payload = polite_json(url, "GOG")
+        if not isinstance(payload, dict):
+            break
+        products = payload.get("products") or []
+        if not isinstance(products, list) or not products:
+            break
+        rows.extend(normalize_gog(products))
+        if min(gog_discount(product) for product in products if isinstance(product, dict)) < MIN_DISCOUNT_PERCENT:
+            break
+        if len(products) < GOG_PAGE_SIZE:
+            break
+    return rows
 
 
 def freetogame_rows() -> list[dict]:
@@ -574,7 +627,7 @@ def merge_score(row: dict, priority: dict[str, int]) -> tuple:
 def merge_offers(groups: dict[str, list[dict]]) -> tuple[list[dict], dict[str, int]]:
     now = datetime.now(timezone.utc)
     source_counts = {source: sum(not is_expired(row, now) for row in rows) for source, rows in groups.items()}
-    priority = {"Epic Games Store": 0, "GamerPower": 1, "CheapShark": 2, "FreeToGame": 3}
+    priority = {"Epic Games Store": 0, "GamerPower": 1, "GOG": 2, "Steam": 3, "FreeToGame": 4}
     unique: dict[tuple[str, str, str], dict] = {}
     for rows in groups.values():
         for raw in rows:
@@ -600,7 +653,7 @@ def merge_offers(groups: dict[str, list[dict]]) -> tuple[list[dict], dict[str, i
 
 def main() -> None:
     output = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "site" / "giveaways.json"
-    groups: dict[str, list[dict]] = {"GamerPower": [], "Epic Games Store": [], "CheapShark": [], "FreeToGame": [], "RSS": []}
+    groups: dict[str, list[dict]] = {"GamerPower": [], "Epic Games Store": [], "Steam": [], "GOG": [], "FreeToGame": [], "RSS": []}
     errors = []
     try:
         rows = json.loads(fetch(GAMERPOWER_URL))
@@ -612,19 +665,16 @@ def main() -> None:
         groups["Epic Games Store"] = normalize_epic(json.loads(fetch(EPIC_URL)))
     except (urllib.error.URLError, TimeoutError, ValueError) as error:
         print(f"Epic public API skipped: {error}", file=sys.stderr)
-    groups["CheapShark"] = cheapshark_rows()
+    groups["Steam"] = steam_rows()
+    groups["GOG"] = gog_rows()
     groups["FreeToGame"] = freetogame_rows()
     groups["RSS"] = rss_rows(ROOT / "data" / "public_sources.json")
-    for rows in groups.values():
-        for row in rows:
-            if not row.get("claim_url") and row.get("open_giveaway_url") and row.get("source") != "CheapShark":
-                row["claim_url"] = resolve_direct_url(row["open_giveaway_url"], str(row.get("source", "")))
     merged, counts = merge_offers(groups)
     if not merged and errors:
         raise SystemExit("No public data could be built: " + "; ".join(errors))
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(merged, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
-    print("Source counts: " + ", ".join(f"{name} {counts.get(name, 0)}" for name in ("GamerPower", "Epic Games Store", "CheapShark", "FreeToGame", "RSS")))
+    print("Source counts: " + ", ".join(f"{name} {counts.get(name, 0)}" for name in ("GamerPower", "Epic Games Store", "Steam", "GOG", "FreeToGame", "RSS")))
     print(f"Total after expiry filtering and title+platform dedupe: {len(merged)}")
     print(f"Wrote {len(merged)} normalized public offers to {output}")
 

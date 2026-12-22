@@ -82,7 +82,7 @@ class PhaseContracts(unittest.TestCase):
         workflow = read(".github/workflows/public-data.yml")
         script = read("scripts/build_giveaway_cache.py")
         data = read("app/src/main/java/com/claimone/app/data/FreeData.kt")
-        for token in ("GAMERPOWER_URL", "EPIC_URL", "CHEAPSHARK_URL", "FREETOGAME_URL", "public_sources.json", "title_platform_key", "resolve_direct_url"):
+        for token in ("GAMERPOWER_URL", "EPIC_URL", "STEAM_SEARCH_URL", "GOG_CATALOG_URL", "FREETOGAME_URL", "public_sources.json", "title_platform_key", "resolve_direct_url"):
             self.assertIn(token, script)
         self.assertIn("schedule:", workflow)
         self.assertIn("BuildConfig.PUBLIC_DATA_URL", data)
@@ -233,6 +233,8 @@ class PhaseContracts(unittest.TestCase):
         self.assertIn("item.currentPriceLabel()", ui)
         self.assertIn("item.originalPriceLabel()", ui)
         self.assertIn("item.expiryLabel()", ui)
+        self.assertIn("Limited-time sale · end not published", ui)
+        self.assertIn("No fixed end date published", ui)
         self.assertIn("PlatformBadge", ui)
         self.assertIn("platformIcon", ui)
         self.assertIn("LaunchedEffect(shown.size, filtered.size)", ui)
@@ -243,8 +245,13 @@ class PhaseContracts(unittest.TestCase):
         self.assertIn("lastError", data)
         self.assertNotIn(".take(12)", ui)
         self.assertIn("MIN_DISCOUNT_PERCENT = 75", script)
-        self.assertIn("storeID={store_id}&pageNumber={page}", script)
-        self.assertIn("MAX_PAGE = 50", script)
+        self.assertIn("sort_by=Price_ASC", script)
+        self.assertIn("order=desc:discount", script)
+        self.assertIn("STEAM_MAX_PAGES = 40", script)
+        self.assertIn("GOG_MAX_PAGES = 90", script)
+        self.assertIn("polite_json", script)
+        self.assertIn("offer_kind", script)
+        self.assertIn("deal_price", script)
 
     def test_vault_never_asks_for_unset_master_password(self):
         ui = read("app/src/main/java/com/claimone/app/MainActivity.kt")
