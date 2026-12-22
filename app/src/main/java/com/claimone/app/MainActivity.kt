@@ -609,13 +609,13 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int) {
                         }, onLanguageChanged = { isBangla = it }, onMessage = { message = it }, onNavigate = { page = it }, onBackup = { page = "Profile" }, onDevices = { page = "Devices" }, onLock = {
                             NativeVault.lock(); status = NativeVault.status(); accounts = emptyList()
                         })
-                        "Settings" -> SettingsScreen(store, hapticsEnabled, protectionEnabled, language, onHapticsChanged = { hapticsEnabled = it }, onProtectionToggle = { enabled ->
+                        "Settings" -> SettingsScreen(store, hapticsEnabled, protectionEnabled, if (isBangla) "Bangla" else "English", onHapticsChanged = { hapticsEnabled = it }, onProtectionToggle = { enabled ->
                             if (enabled) showProtectionSheet = true
                             else BiometricVault.prompt(activity, { deviceKey ->
                                 context.getSharedPreferences("claimone_app", Context.MODE_PRIVATE).edit().putString("device_vault_key", deviceKey)
                                     .putBoolean("vault_lock_enabled", false).apply()
                                 BiometricVault.disable(context); protectionEnabled = false; message = "App lock turned off"
-                            }, { message = it }), onLanguageChanged = { isBangla = it }, onMessage = { message = it }, onNavigate = { page = it }, onBackupImported = {
+                            }, { message = it }) }, onLanguageChanged = { isBangla = it }, onMessage = { message = it }, onNavigate = { page = it }, onBackupImported = {
                                 protectionEnabled = false
                                 scope.launch { refreshAccounts() }
                             }, onExportPassword = { requestExportPassword = true }, onLock = {
