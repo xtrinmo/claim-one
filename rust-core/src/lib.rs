@@ -417,11 +417,11 @@ fn totp(secret: &str, timestamp: u64, algorithm: &str, digits: u32, period: u64)
     let code = number % 10_u64.pow(digits);
     digest.zeroize();
     key.zeroize();
-    Ok(CurrentTotp { code: format!("{code:0digits$}"), seconds_left: period - timestamp % period })
+    Ok(CurrentTotp { code: format!("{code:0width$}", width = digits as usize), seconds_left: period - timestamp % period })
 }
 
-fn hotp<M: Mac>(key: &[u8], counter: u64) -> Result<Vec<u8>, String> {
-    let mut mac = <M as Mac>::new_from_slice(key).map_err(|_| "Invalid TOTP key".to_string())?;
+fn hotp<M: Mac + KeyInit>(key: &[u8], counter: u64) -> Result<Vec<u8>, String> {
+    let mut mac = <M as KeyInit>::new_from_slice(key).map_err(|_| "Invalid TOTP key".to_string())?;
     mac.update(&counter.to_be_bytes());
     Ok(mac.finalize().into_bytes().to_vec())
 }
@@ -512,7 +512,7 @@ pub extern "system" fn Java_com_claimone_app_security_NativeVault_nativeLock(mut
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_claimone_app_security_NativeVault_nativeAutoLockExpired(mut env: JNIEnv, _class: JClass) -> jboolean {
+pub extern "system" fn Java_com_claimone_app_security_NativeVault_nativeAutoLockExpired(_env: JNIEnv, _class: JClass) -> jboolean {
     let expired = global_vault().lock().ok().and_then(|mut guard| guard.as_mut().map(VaultManager::lock_if_expired)).unwrap_or(false);
     if expired { 1 } else { 0 }
 }
@@ -653,7 +653,7 @@ mod tests {
     fn rfc6238_known_vector_sha1() {
         let secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
         let mut key = BASE32_NOPAD.decode(secret.as_bytes()).unwrap();
-        let mut mac = <HmacSha1 as Mac>::new_from_slice(&key).unwrap();
+        let mut mac = <HmacSha1 as KeyInit>::new_from_slice(&key).unwrap();
         mac.update(&(59_u64 / 30).to_be_bytes());
         let mut digest = mac.finalize().into_bytes();
         let offset = (digest[digest.len() - 1] & 0x0f) as usize;
