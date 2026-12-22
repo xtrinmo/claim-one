@@ -67,7 +67,7 @@ Product promise: **play more, miss nothing, keep accounts safe, one app**. The t
 ## Distribution baseline
 
 - Package ID: `com.claimone.app`.
-- Current published baseline: `v0.1.0-beta.3` (debug-signed testing APKs, CI-built by GitHub Actions). On-device install/runtime verification is still pending in this workspace.
+- Current published baseline: `v0.1.0-beta.4` (debug-signed testing APKs, CI-built by GitHub Actions). On-device install/runtime verification is still pending in this workspace.
 - CI outputs ABI-specific arm64-v8a and armeabi-v7a APKs only. Do not publish new APKs until build, install, and runtime checks pass.
 
 
