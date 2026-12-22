@@ -170,7 +170,7 @@ class FreeDataStore(private val context: Context) {
     companion object {
         val DEFAULT_PLATFORMS = setOf("epic", "steam", "gog", "android")
         val ALERT_PLATFORMS = listOf("epic", "steam", "gog", "android", "playstation", "xbox", "nintendo", "riot", "ea", "ubisoft", "discord", "github")
-        val PLATFORM_FILTERS = listOf("All", "Epic", "Steam", "GOG", "Android")
+        val PLATFORM_FILTERS = listOf("All", "Epic", "Steam", "GOG", "Xbox", "PlayStation", "Android")
         val NOTIFICATION_TYPES = listOf("new_big_free", "ending_soon", "wishlist_free", "weekly_digest", "backup_reminder")
     }
 }

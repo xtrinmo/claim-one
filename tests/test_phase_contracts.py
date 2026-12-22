@@ -199,5 +199,34 @@ class PhaseContracts(unittest.TestCase):
         self.assertIn("EPIC_CLIENT_ID", read("app/build.gradle.kts"))
         self.assertIn("MICROSOFT_CLIENT_ID", read("app/build.gradle.kts"))
 
+    def test_offer_counts_are_labeled_realtime_and_exclude_expired(self):
+        ui = read("app/src/main/java/com/claimone/app/MainActivity.kt")
+        data = read("app/src/main/java/com/claimone/app/data/FreeData.kt")
+        self.assertIn("val activeItems = remember(items) { items.filterNot { it.isExpired() } }", ui)
+        self.assertIn("items = activeItems", ui)
+        self.assertIn('Text("${items.size} free offers"', ui)
+        self.assertIn("Icons.Filled.CardGiftcard", ui)
+        self.assertIn('"Showing all free offers"', ui)
+        self.assertIn('"${filtered.size} offers visible"', ui)
+        self.assertIn("isDefaultBrowse", ui)
+        self.assertNotIn('Text("${filtered.size} visible"', ui)
+        self.assertNotIn('AnimatedNumber(items.size', ui)
+        for platform in ("Xbox", "PlayStation"):
+            self.assertIn(f'"{platform}"', data[data.index("PLATFORM_FILTERS"):data.index("NOTIFICATION_TYPES")])
+        self.assertIn('"$score/100"', ui)
+        self.assertIn('"account linked" else "accounts linked"', ui)
+        self.assertIn('"${it.seconds_left}s"', ui)
+
+    def test_vault_never_asks_for_unset_master_password(self):
+        ui = read("app/src/main/java/com/claimone/app/MainActivity.kt")
+        gate = ui[ui.index("private fun VaultGate("):ui.index("private fun TopHeader(")]
+        self.assertNotIn("Master password", gate)
+        self.assertNotIn("PasswordVisualTransformation", gate)
+        self.assertNotIn("onCreate", gate)
+        self.assertIn("Unlock with device credential", gate)
+        self.assertIn("Retry automatic unlock", gate)
+        self.assertIn("Retry automatic unlock", ui)
+        self.assertIn("Claim One never asks for a separate master password.", gate)
+
 if __name__ == "__main__":
     unittest.main()

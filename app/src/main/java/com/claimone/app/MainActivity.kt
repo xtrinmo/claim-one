@@ -95,6 +95,7 @@ import com.claimone.app.data.FreeDataStore
 import com.claimone.app.data.Giveaway
 import com.claimone.app.data.OFFICIAL_SECURITY_URLS
 import com.claimone.app.data.claimUrl
+import com.claimone.app.data.isExpired
 import com.claimone.app.data.matchesPlatform
 import com.claimone.app.auth.LoginMethod
 import com.claimone.app.auth.OAuthManager
@@ -349,6 +350,7 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int, onIncomingConsume
     val snackbar = remember { SnackbarHostState() }
     val clipboard = LocalClipboardManager.current
     val reduceMotion = remember(context) { reducedMotionEnabled(context) }
+    val activeItems = remember(items) { items.filterNot { it.isExpired() } }
 
     suspend fun refresh() {
         busy = true
@@ -493,25 +495,25 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int, onIncomingConsume
         }
         if (!status.unlocked) {
             VaultGate(
-                configured = status.configured,
-                onUnlock = { password ->
-                    scope.launch {
-                        runCatching { withContext(Dispatchers.IO) { NativeVault.unlock(password) } }
+                protected = protectionEnabled,
+                onUnlock = {
+                    BiometricVault.prompt(activity, { password ->
+                        scope.launch {
+                            runCatching { withContext(Dispatchers.IO) { NativeVault.unlock(password) } }
+                                .onSuccess { status = it; refreshAccounts(); message = "Vault unlocked" }
+                                .onFailure { message = it.message ?: "Could not unlock vault" }
+                        }
+                    }, { message = it })
+                },
+                onRetryAutomatic = {
+                    val deviceKey = context.getSharedPreferences("claimone_app", Context.MODE_PRIVATE).getString("device_vault_key", null)
+                    if (deviceKey == null) {
+                        message = "No automatic device key found on this device. Restore a backup created on the original device."
+                    } else scope.launch {
+                        runCatching { withContext(Dispatchers.IO) { NativeVault.unlock(deviceKey) } }
                             .onSuccess { status = it; refreshAccounts(); message = "Vault unlocked" }
                             .onFailure { message = it.message ?: "Could not unlock vault" }
                     }
-                },
-                onCreate = { password ->
-                    scope.launch {
-                        runCatching { withContext(Dispatchers.IO) { NativeVault.create(password) } }
-                            .onSuccess { status = it; refreshAccounts(); message = "Encrypted vault created" }
-                            .onFailure { message = it.message ?: "Could not create vault" }
-                    }
-                },
-                onBiometric = {
-                    BiometricVault.prompt(activity, { password ->
-                        scope.launch { runCatching { withContext(Dispatchers.IO) { NativeVault.unlock(password) } }.onSuccess { status = it; refreshAccounts() }.onFailure { message = it.message } }
-                    }, { message = it })
                 },
                 biometricAvailable = BiometricVault.isConfigured(context),
                 message = message,
@@ -559,13 +561,13 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int, onIncomingConsume
                             (slideOutHorizontally(tween((220 * animationDurationScale()).toInt())) { it / 3 } + fadeOut(tween((160 * animationDurationScale()).toInt())))
                     }) { target ->
                     when (target) {
-                        "Home" -> HomeScreen(items = items, accounts = accounts, claimedCount = claimed.size, onNavigate = { page = it }, onOffer = { selectedDetail = it })
+                        "Home" -> HomeScreen(items = activeItems, accounts = accounts, claimedCount = claimed.size, onNavigate = { page = it }, onOffer = { selectedDetail = it })
                         "Library" -> LibraryScreen(
-                            claimedItems = claimedLibrary, savedItems = items.filter { it.id in saved },
+                            claimedItems = claimedLibrary, savedItems = activeItems.filter { it.id in saved },
                             onOffer = { selectedDetail = it },
                         )
                         "Free" -> FreeScreen(
-                            items = items, claimed = claimed, saved = saved, bangla = isBangla, search = search,
+                            items = activeItems, claimed = claimed, saved = saved, bangla = isBangla, search = search,
                             selectedPlatform = platform, sort = sort, offerKind = offerKind, offline = offline, cacheUpdatedAt = cacheUpdatedAt, busy = busy,
                             onSearch = { search = it }, onPlatform = { platform = it }, onSort = { sort = it }, onOfferKind = { offerKind = it },
                             onDetail = { selectedDetail = it }, onCopyCode = { copyText(context, it); message = "Public coupon code copied" },
@@ -791,17 +793,19 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int, onIncomingConsume
             onLink = { accountId, displayName ->
                 val existing = accounts.firstOrNull { it.account_type.equals(platform, true) && it.username.equals(accountId, true) }
                 if (existing != null) { message = "${config.name} account already added"; manualLinkPlatform = null }
-                else runCatching {
-                    NativeVault.saveAccount(AccountSecret(
-                        id = UUID.randomUUID().toString(), accountType = config.name,
-                        accountName = displayName.ifBlank { "${config.name} · $accountId" },
-                        username = accountId,
-                        notes = if (manualLinkMode == "web") "Web login handoff · session not stored" else "Manual link · public profile only",
-                        loggedIn = true,
-                    ))
-                }.onSuccess {
-                    refreshAccounts(); page = "Accounts"; manualLinkPlatform = null; message = "${config.name} account linked"
-                }.onFailure { message = it.message ?: "Could not link account" }
+                else scope.launch {
+                    runCatching {
+                        withContext(Dispatchers.IO) { NativeVault.saveAccount(AccountSecret(
+                            id = UUID.randomUUID().toString(), accountType = config.name,
+                            accountName = displayName.ifBlank { "${config.name} · $accountId" },
+                            username = accountId,
+                            notes = if (manualLinkMode == "web") "Web login handoff · session not stored" else "Manual link · public profile only",
+                            loggedIn = true,
+                        )) }
+                    }.onSuccess {
+                        refreshAccounts(); page = "Accounts"; manualLinkPlatform = null; message = "${config.name} account linked"
+                    }.onFailure { message = it.message ?: "Could not link account" }
+                }
             },
         )
     }
@@ -835,7 +839,7 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int, onIncomingConsume
             },
         )
     }
-    if (showUniversalSearch) UniversalSearchDialog(items, accounts, onDismiss = { showUniversalSearch = false },
+    if (showUniversalSearch) UniversalSearchDialog(activeItems, accounts, onDismiss = { showUniversalSearch = false },
         onGiveaway = { item -> showUniversalSearch = false; page = "Free"; selectedDetail = item },
         onAccount = { account -> showUniversalSearch = false; page = "Accounts"; openOfficial(context, account.account_type) })
     }
@@ -900,27 +904,29 @@ private fun OnboardingScreen(onContinue: () -> Unit) {
 }
 
 @Composable
-private fun VaultGate(configured: Boolean, onUnlock: (String) -> Unit, onCreate: (String) -> Unit, onBiometric: () -> Unit, biometricAvailable: Boolean, message: String?) {
-    var password by remember { mutableStateOf("") }
-    var confirm by remember { mutableStateOf("") }
+private fun VaultGate(protected: Boolean, onUnlock: () -> Unit, onRetryAutomatic: () -> Unit, biometricAvailable: Boolean, message: String?) {
+    LaunchedEffect(protected, biometricAvailable) {
+        if (protected && biometricAvailable) onUnlock()
+    }
     Surface(Modifier.fillMaxSize(), color = Canvas) {
         Column(Modifier.fillMaxSize().padding(26.dp), verticalArrangement = Arrangement.Center) {
-            Text(if (configured) "Welcome back" else "Create your vault", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Ink)
+            Text(if (protected) "Unlock Claim One" else "Opening your vault", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Ink)
             Spacer(Modifier.height(8.dp))
-            Text(if (configured) "Your account secrets are encrypted on this device." else "Choose a strong master password. Claim One cannot recover it.", color = Muted)
-            Spacer(Modifier.height(24.dp))
-            OutlinedTextField(password, { password = it }, label = { Text("Master password") }, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-            if (!configured) {
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(confirm, { confirm = it }, label = { Text("Confirm password") }, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-            }
+            Text(if (protected) "Use this device's PIN or biometric. Claim One never asks for a separate master password."
+                else "Your vault uses this device's automatic key. No password is needed.", color = Muted)
             if (message != null) Text(message, color = ErrorText, modifier = Modifier.padding(top = 12.dp))
-            Spacer(Modifier.height(18.dp))
-            Button(onClick = { if (!configured && password != confirm) return@Button else if (password.length >= 12 || configured) { if (configured) onUnlock(password) else onCreate(password) } }, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(16.dp)) {
-                Text(if (configured) "Unlock vault" else "Create encrypted vault")
+            Spacer(Modifier.height(22.dp))
+            if (protected) {
+                Button(onClick = onUnlock, enabled = biometricAvailable, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(16.dp)) {
+                    Icon(Icons.Filled.Fingerprint, null); Spacer(Modifier.width(8.dp)); Text("Unlock with device credential", maxLines = 1, softWrap = false)
+                }
+                if (!biometricAvailable) Text("App lock is enabled, but the device credential key is unavailable. Restore a backup on the original device if this persists.",
+                    color = Muted, fontSize = 12.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 10.dp))
+            } else {
+                Button(onClick = onRetryAutomatic, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(16.dp)) {
+                    Text("Retry automatic unlock", maxLines = 1, softWrap = false)
+                }
             }
-            if (biometricAvailable) TextButton(onClick = onBiometric, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Filled.Fingerprint, null); Spacer(Modifier.width(8.dp)); Text("Unlock with biometrics") }
-            if (!configured && password.isNotEmpty() && password.length < 12) Text("Use at least 12 characters.", color = Muted, fontSize = 12.sp)
         }
     }
 }
@@ -1000,8 +1006,8 @@ private fun HomeScreen(
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 HomeStatCard(items.size, "live offers", Modifier.weight(1f)) { onNavigate("Free") }
-                HomeStatCard(claimedCount, "in library", Modifier.weight(1f)) { onNavigate("Library") }
-                HomeStatCard(accounts.size, "accounts", Modifier.weight(1f)) { onNavigate("Accounts") }
+                HomeStatCard(claimedCount, "claimed items", Modifier.weight(1f)) { onNavigate("Library") }
+                HomeStatCard(accounts.size, "accounts linked", Modifier.weight(1f)) { onNavigate("Accounts") }
             }
         }
         item {
@@ -1096,6 +1102,7 @@ private fun FreeScreen(
 ) {
     var sortMenu by remember { mutableStateOf(false) }
     val kinds = listOf("All", "Ending soon", "Free games", "DLC", "Loot", "Coupons", "Deals", "Free to play")
+    val isDefaultBrowse = search.isBlank() && selectedPlatform == "All" && offerKind == "All" && sort != "Unclaimed"
     val filtered = remember(items, search, selectedPlatform, sort, claimed, offerKind) {
         val matching = items.filter { item -> item.matchesPlatform(selectedPlatform) &&
             (search.isBlank() || item.title.contains(search, true) || item.platforms.contains(search, true) || item.description.contains(search, true)) &&
@@ -1118,7 +1125,12 @@ private fun FreeScreen(
                         Text("FREE DROPS", color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Medium, letterSpacing = 1.8.sp,
                             modifier = Modifier.weight(1f), maxLines = 1, softWrap = false)
                         Surface(color = SurfaceWhite, shape = RoundedCornerShape(50), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
-                            AnimatedNumber(items.size, color = Ink, fontSize = 11.sp, lineHeight = 14.sp)
+                            Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Icon(Icons.Filled.CardGiftcard, null, tint = Ink, modifier = Modifier.size(14.dp))
+                                Text("${items.size} free offers", color = Ink, fontSize = 11.sp, lineHeight = 14.sp,
+                                    fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+                            }
                         }
                     }
                     Text(if (bangla) "দারুণ সব অফার, একদম ফ্রি।" else "Find your next free favorite.", color = Ink,
@@ -1137,7 +1149,11 @@ private fun FreeScreen(
             Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Browse", fontSize = 20.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold, color = Ink)
-                    Text("${filtered.size} visible", color = Muted, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, softWrap = false)
+                    Text(when {
+                        !isDefaultBrowse -> "${filtered.size} offers visible"
+                        items.isEmpty() -> "No active free offers"
+                        else -> "Showing all free offers"
+                    }, color = Muted, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, softWrap = false)
                 }
                 Box {
                     TextButton(onClick = { sortMenu = true }, modifier = Modifier.heightIn(min = 48.dp)) { Icon(Icons.Filled.Sort, null); Spacer(Modifier.width(4.dp)); Text(sort, maxLines = 1, softWrap = false) }
@@ -1522,7 +1538,7 @@ private fun VaultHealthCard(accounts: List<AccountSummary>) {
     val score = if (accounts.isEmpty()) 25 else (25 + authenticatorCoverage * 35 + recoveryCoverage * 30 + passkeyCoverage * 10).toInt()
     Surface(color = Panel, shape = RoundedCornerShape(24.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
         Row(Modifier.fillMaxWidth().padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(54.dp).clip(CircleShape).background(SurfaceWhite), contentAlignment = Alignment.Center) { Text("$score", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 19.sp) }
+            Box(Modifier.size(54.dp).clip(CircleShape).background(SurfaceWhite), contentAlignment = Alignment.Center) { Text("$score/100", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, softWrap = false) }
             Column(Modifier.weight(1f).padding(start = 13.dp)) {
                 Text("Vault health", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, lineHeight = 22.sp)
                 Text(if (accounts.isEmpty()) "Add accounts, authenticator keys, and recovery codes to improve coverage." else "${accounts.count { it.has_totp }} with TOTP · ${accounts.count { it.backup_code_count > 0 }} with recovery codes", color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
@@ -1705,7 +1721,7 @@ private fun AccountsScreen(
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("ACCOUNT VAULT", color = Muted, fontSize = 10.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, letterSpacing = 1.6.sp)
-                            Text("${accounts.size} ${if (accounts.size == 1) "connected" else "accounts"}", color = Ink, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold)
+                            Text("${accounts.size} ${if (accounts.size == 1) "account linked" else "accounts linked"}", color = Ink, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold)
                         }
                         Surface(color = SurfaceWhite, shape = CircleShape, border = androidx.compose.foundation.BorderStroke(1.dp, Border), modifier = Modifier.size(44.dp)) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Icon(Icons.Filled.Shield, null, tint = Ink, modifier = Modifier.size(20.dp)) }
@@ -1913,7 +1929,7 @@ private fun SheetDragHandle() {
                         Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator(progress = { ((code?.seconds_left ?: 0L).toFloat() / account.totp_period.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f) },
                                 modifier = Modifier.fillMaxSize(), color = Ink, trackColor = Border, strokeWidth = 3.dp)
-                            Text("${code?.seconds_left ?: "—"}", color = Muted, fontSize = 10.sp, maxLines = 1)
+                            Text(code?.let { "${it.seconds_left}s" } ?: "—", color = Muted, fontSize = 10.sp, maxLines = 1)
                         }
                         val copySource = remember { MutableInteractionSource() }
                         IconButton(onClick = onCopyTotp, interactionSource = copySource, modifier = Modifier.size(44.dp).pressScaleVisual(copySource)) {
