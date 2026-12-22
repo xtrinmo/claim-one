@@ -79,6 +79,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
 import androidx.core.view.WindowCompat
@@ -94,6 +95,7 @@ import com.claimone.app.data.Giveaway
 import com.claimone.app.data.OFFICIAL_SECURITY_URLS
 import com.claimone.app.data.claimUrl
 import com.claimone.app.data.matchesPlatform
+import kotlin.math.roundToInt
 import com.claimone.app.data.worthValue
 import com.claimone.app.notifications.SmartDropWorker
 import com.claimone.app.security.AccountSecret
@@ -1102,10 +1104,10 @@ private fun FreeScreen(
     val progress by transition.animateFloat(
         initialValue = 0f,
         targetValue = if (AnimationPreferences.enabled(AnimationPreferences.shimmer)) 1f else 0f,
-        animationSpec = if (AnimationPreferences.enabled(AnimationPreferences.shimmer)) infiniteRepeatable(
+        animationSpec = infiniteRepeatable(
             animation = androidx.compose.animation.core.tween((1400 * animationDurationScale()).toInt()),
             repeatMode = RepeatMode.Restart
-        ) else snap(),
+        ),
         label = "skeleton-shimmer-value"
     )
     val shimmer = -300f + 1200f * progress
@@ -1220,10 +1222,10 @@ private fun FreeScreen(
     val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "cover-shimmer")
     val shimmer by transition.animateFloat(
         initialValue = 0f, targetValue = if (AnimationPreferences.enabled(AnimationPreferences.shimmer)) 1f else 0f,
-        animationSpec = if (AnimationPreferences.enabled(AnimationPreferences.shimmer)) androidx.compose.animation.core.infiniteRepeatable(
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
             animation = androidx.compose.animation.core.tween((1100 * animationDurationScale()).toInt(), easing = androidx.compose.animation.core.LinearEasing),
             repeatMode = androidx.compose.animation.core.RepeatMode.Restart,
-        ) else androidx.compose.animation.core.snap(), label = "cover-shimmer-offset",
+        ), label = "cover-shimmer-offset",
     )
     LaunchedEffect(painter.state, source) {
         if (painter.state is AsyncImagePainter.State.Error && BuildConfig.DEBUG) {
@@ -1365,10 +1367,10 @@ private fun shareOffer(context: Context, item: Giveaway) {
     val float by floatTransition.animateFloat(
         initialValue = 0f,
         targetValue = if (AnimationPreferences.master) 6f else 0f,
-        animationSpec = if (AnimationPreferences.master) infiniteRepeatable(
+        animationSpec = infiniteRepeatable(
             animation = androidx.compose.animation.core.tween((1600 * animationDurationScale()).toInt(), easing = androidx.compose.animation.core.FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
-        ) else snap(),
+        ),
         label = "empty-float-offset"
     )
     Surface(color = SurfaceWhite, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth(), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
@@ -2192,7 +2194,7 @@ private fun SettingsScreen(store: FreeDataStore, hapticsEnabled: Boolean, protec
                             Text("App lock", color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 22.sp)
                             Text(if (protectionEnabled) "System credential / biometric required" else "Optional · currently off", color = Muted, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                         }
-                        Switch(checked = protectionEnabled, onChange = onProtectionToggle)
+                        Switch(checked = protectionEnabled, onCheckedChange = onProtectionToggle)
                     }
                     if (!protectionEnabled && context.getSharedPreferences("claimone_app", Context.MODE_PRIVATE).getBoolean("protection_skipped", false)) {
                         Text("PROTECTION OFF", color = Muted, fontSize = 10.sp, letterSpacing = 1.5.sp, modifier = Modifier.padding(start = 56.dp))
@@ -2201,7 +2203,7 @@ private fun SettingsScreen(store: FreeDataStore, hapticsEnabled: Boolean, protec
             }
         }
         item { Text("Smart notifications", color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.padding(top = 8.dp)) }
-        Text("Every 3 hours · pulse when a high-value drop appears.", color = Muted, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(bottom = 8.dp))
+        item { Text("Every 3 hours · pulse when a high-value drop appears.", color = Muted, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(bottom = 8.dp)) }
         items(FreeDataStore.NOTIFICATION_TYPES) { type ->
             PreferenceSwitch(title = notificationLabel(type), subtitle = notificationDescription(type), checked = enabledTypes[type] ?: true) { enabled ->
                 enabledTypes = enabledTypes + (type to enabled); scope.launch { store.setNotificationType(type, enabled) }
@@ -2214,7 +2216,7 @@ private fun SettingsScreen(store: FreeDataStore, hapticsEnabled: Boolean, protec
             }
         }
         item { Text("Wishlist", color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.padding(top = 16.dp)) }
-        Text("Get notified when your saved keywords match a free drop.", color = Muted, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(bottom = 8.dp))
+        item { Text("Get notified when your saved keywords match a free drop.", color = Muted, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(bottom = 8.dp)) }
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(newKeyword, { newKeyword = it }, modifier = Modifier.weight(1f), singleLine = true, label = { Text("Game or keyword") })
@@ -2223,7 +2225,7 @@ private fun SettingsScreen(store: FreeDataStore, hapticsEnabled: Boolean, protec
         }
         items(wishlist.toList()) { word -> AssistChip(onClick = { scope.launch { store.removeWishlist(word); wishlist = store.wishlist() } }, label = { Text("$word  ×") }) }
         item { Text("Backup & recovery", color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.padding(top = 16.dp)) }
-        Text("Encrypted vault backups stay on your device. No plaintext cloud sync.", color = Muted, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(bottom = 8.dp))
+        item { Text("Encrypted vault backups stay on your device. No plaintext cloud sync.", color = Muted, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(bottom = 8.dp)) }
         item {
             Surface(color = SurfaceWhite, shape = RoundedCornerShape(20.dp)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2354,7 +2356,7 @@ private fun SettingsScreen(store: FreeDataStore, hapticsEnabled: Boolean, protec
     Surface(color = SurfaceWhite, shape = RoundedCornerShape(17.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) { Text(title, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp); Text(subtitle, color = Muted, fontSize = 11.sp) }
-            Switch(checked, onChange, modifier = Modifier.graphicsLayer(scaleX = bounce.value, scaleY = bounce.value))
+            Switch(checked = checked, onCheckedChange = onChange, modifier = Modifier.graphicsLayer(scaleX = bounce.value, scaleY = bounce.value))
         }
     }
 }
