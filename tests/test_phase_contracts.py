@@ -135,5 +135,21 @@ class PhaseContracts(unittest.TestCase):
         self.assertIn('AnimationPreferences.enabled(AnimationPreferences.pullElastic)', source)
         self.assertIn('AnimationPreferences.save(context, "anim_speed", value)', source)
 
+    def test_press_animation_gates_and_toggle_bounce(self):
+        source = (ROOT / "app/src/main/java/com/claimone/app/MainActivity.kt").read_text()
+        self.assertIn("private fun Modifier.pressScaleVisual(interactionSource: MutableInteractionSource)", source)
+        self.assertIn("AnimationPreferences.enabled(AnimationPreferences.springPress)) return this", source)
+        self.assertIn("springSpec(700f, 0.72f)", source)
+        for usage in (
+            "pressScaleVisual(saveSource)",
+            "pressScaleVisual(copySource)",
+            "pressScaleVisual(loginSource)",
+            "pressScaleVisual(claimSource)",
+        ):
+            self.assertIn(usage, source)
+        self.assertIn("bounce.animateTo(1.08f, springSpec(700f, 0.6f))", source)
+        self.assertIn("if (AnimationPreferences.master) {", source)
+        self.assertGreaterEqual(source.count("pressScaleVisual("), 8)
+
 if __name__ == "__main__":
     unittest.main()

@@ -75,4 +75,5 @@ Product promise: **play more, miss nothing, keep accounts safe, one app**. The t
 
 - [x] Persistent Animation settings for the micro-animation master switch, press spring, sheet drag gestures, toast style, pull-to-refresh action, shimmer, and animation speed.
 - [x] Preserve the existing haptics preference and locked four-tab navigation.
+- [x] Apply gated spring-press feedback to offer Save/Copy/Claim, account Login/Claim, TOTP copy, provider tiles, and add animated toggle bounce to Settings switches.
 - [ ] Verify native sheet spring tuning and pull-to-refresh elastic suppression on-device; Compose Material 3 exposes sheet gesture enablement and refresh callbacks here, but not a direct per-component spring/elastic switch through the current screen APIs.

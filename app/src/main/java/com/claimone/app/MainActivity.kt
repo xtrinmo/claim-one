@@ -35,6 +35,8 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -232,6 +234,21 @@ private fun Modifier.springPress(enabled: Boolean = true, reducedMotion: Boolean
             )
         }
         .graphicsLayer(scaleX = scale.value, scaleY = scale.value)
+}
+
+@Composable
+private fun Modifier.pressScaleVisual(interactionSource: MutableInteractionSource): Modifier {
+    if (!AnimationPreferences.enabled(AnimationPreferences.springPress)) return this
+    val scale = remember { Animatable(1f) }
+    LaunchedEffect(interactionSource) {
+        interactionSource.interactions.collect { interaction ->
+            when (interaction) {
+                is PressInteraction.Press -> scale.animateTo(0.97f, springSpec(700f, 0.72f))
+                is PressInteraction.Release, is PressInteraction.Cancel -> scale.animateTo(1f, springSpec(420f, 0.58f))
+            }
+        }
+    }
+    return this.graphicsLayer(scaleX = scale.value, scaleY = scale.value)
 }
 
 @Composable
@@ -1142,7 +1159,8 @@ private fun FreeScreen(
                     Text(item.platforms.ifBlank { "Platform not listed" }, color = Muted, fontSize = 13.sp, lineHeight = 18.sp,
                         maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 }
-                IconButton(onClick = onSave, modifier = Modifier.size(44.dp)) { Icon(if (saved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder, "Save offer", tint = if (saved) Color.White else Muted) }
+                val saveSource = remember { MutableInteractionSource() }
+                IconButton(onClick = onSave, interactionSource = saveSource, modifier = Modifier.size(44.dp).pressScaleVisual(saveSource)) { Icon(if (saved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder, "Save offer", tint = if (saved) Color.White else Muted) }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 OfferTag(item.displayType(), Modifier.weight(1f, false).widthIn(max = 112.dp))
@@ -1162,14 +1180,19 @@ private fun FreeScreen(
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(item.code, color = Ink, fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontSize = 15.sp,
                         modifier = Modifier.weight(1f), maxLines = 1, softWrap = false)
-                    OutlinedButton(onClick = onCopyCode, modifier = Modifier.height(48.dp), shape = RoundedCornerShape(16.dp)) { Icon(Icons.Filled.ContentCopy, null); Text("Copy code") }
+                    val copySource = remember { MutableInteractionSource() }
+                    OutlinedButton(onClick = onCopyCode, interactionSource = copySource, modifier = Modifier.height(48.dp).pressScaleVisual(copySource), shape = RoundedCornerShape(16.dp)) { Icon(Icons.Filled.ContentCopy, null); Text("Copy code") }
                 }
             }
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (claimed) Text("ALREADY IN LIBRARY", color = Muted, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
-                else TextButton(onClick = onClaimed, modifier = Modifier.height(48.dp)) { Text("Mark claimed", maxLines = 1, softWrap = false) }
+                else {
+                    val claimedSource = remember { MutableInteractionSource() }
+                    TextButton(onClick = onClaimed, interactionSource = claimedSource, modifier = Modifier.height(48.dp).pressScaleVisual(claimedSource)) { Text("Mark claimed", maxLines = 1, softWrap = false) }
+                }
                 Spacer(Modifier.weight(1f))
-                Button(onClick = onClaim, modifier = Modifier.height(48.dp), shape = RoundedCornerShape(16.dp)) { Text("Claim", maxLines = 1, softWrap = false) }
+                val claimSource = remember { MutableInteractionSource() }
+                Button(onClick = onClaim, interactionSource = claimSource, modifier = Modifier.height(48.dp).pressScaleVisual(claimSource), shape = RoundedCornerShape(16.dp)) { Text("Claim", maxLines = 1, softWrap = false) }
             }
         }
     }
@@ -1569,11 +1592,11 @@ private fun AccountsScreen(
                 )
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 400.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(filteredProviders, key = { it.name }) { provider ->
-                        ProviderTile(provider, Modifier.fillMaxWidth().clickable {
+                        ProviderTile(provider, Modifier.fillMaxWidth().springPress(onTap = {
                             showAdd = false
                             editAccount = null
                             deferredProvider = provider
-                        })
+                        }))
                     }
                 }
                 TextButton(onClick = { showAdd = false }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(24.dp)) {
@@ -1722,7 +1745,8 @@ private fun SheetDragHandle() {
                                 modifier = Modifier.fillMaxSize(), color = Ink, trackColor = Border, strokeWidth = 3.dp)
                             Text("${code?.seconds_left ?: "—"}", color = Muted, fontSize = 10.sp, maxLines = 1)
                         }
-                        IconButton(onClick = onCopyTotp, modifier = Modifier.size(44.dp)) {
+                        val copySource = remember { MutableInteractionSource() }
+                        IconButton(onClick = onCopyTotp, interactionSource = copySource, modifier = Modifier.size(44.dp).pressScaleVisual(copySource)) {
                             Icon(Icons.Filled.ContentCopy, "Copy code", tint = Ink)
                         }
                     }
@@ -1736,10 +1760,12 @@ private fun SheetDragHandle() {
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = onLogin, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(16.dp)) {
+                val loginSource = remember { MutableInteractionSource() }
+                val claimSource = remember { MutableInteractionSource() }
+                Button(onClick = onLogin, interactionSource = loginSource, modifier = Modifier.weight(1f).heightIn(min = 48.dp).pressScaleVisual(loginSource), shape = RoundedCornerShape(16.dp)) {
                     Icon(Icons.Filled.Login, null); Spacer(Modifier.width(6.dp)); Text("Login", maxLines = 1, softWrap = false)
                 }
-                OutlinedButton(onClick = onClaim, modifier = Modifier.weight(1f).heightIn(min = 48.dp), shape = RoundedCornerShape(16.dp)) {
+                OutlinedButton(onClick = onClaim, interactionSource = claimSource, modifier = Modifier.weight(1f).heightIn(min = 48.dp).pressScaleVisual(claimSource), shape = RoundedCornerShape(16.dp)) {
                     Icon(Icons.Filled.CardGiftcard, null); Spacer(Modifier.width(6.dp)); Text("Claim free", maxLines = 1, softWrap = false)
                 }
             }
@@ -1892,7 +1918,8 @@ private fun AuthScreen(accounts: List<AccountSummary>, onCode: (AccountSummary) 
                                 Text(code?.code?.chunked(3)?.joinToString(" ") ?: "··· ···", fontSize = 31.sp, lineHeight = 37.sp,
                                     fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.weight(1f),
                                     fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, maxLines = 1, softWrap = false)
-                                IconButton(onClick = { onCode(account) }, modifier = Modifier.size(44.dp)) { Icon(Icons.Filled.ContentCopy, "Copy code", tint = Ink) }
+                                val copySource = remember { MutableInteractionSource() }
+                                IconButton(onClick = { onCode(account) }, interactionSource = copySource, modifier = Modifier.size(44.dp).pressScaleVisual(copySource)) { Icon(Icons.Filled.ContentCopy, "Copy code", tint = Ink) }
                             }
                             LinearProgressIndicator(progress = { (((code?.seconds_left ?: 0L).toFloat()) / account.totp_period.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f) },
                                 modifier = Modifier.fillMaxWidth(), color = Ink, trackColor = Border)
@@ -2302,10 +2329,19 @@ private fun SettingsScreen(store: FreeDataStore, hapticsEnabled: Boolean, protec
 }
 
 @Composable private fun PreferenceSwitch(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    val bounce = remember { Animatable(1f) }
+    var firstToggleRun by remember { mutableStateOf(true) }
+    LaunchedEffect(checked) {
+        if (firstToggleRun) { firstToggleRun = false; return@LaunchedEffect }
+        if (AnimationPreferences.master) {
+            bounce.animateTo(1.08f, springSpec(700f, 0.6f))
+            bounce.animateTo(1f, springSpec(420f, 0.58f))
+        }
+    }
     Surface(color = SurfaceWhite, shape = RoundedCornerShape(17.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 15.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) { Text(title, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 14.sp); Text(subtitle, color = Muted, fontSize = 11.sp) }
-            Switch(checked, onChange)
+            Switch(checked, onChange, modifier = Modifier.graphicsLayer(scaleX = bounce.value, scaleY = bounce.value))
         }
     }
 }
