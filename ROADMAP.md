@@ -71,7 +71,7 @@ Product promise: **play more, miss nothing, keep accounts safe, one app**. The t
 ## Distribution baseline
 
 - Package ID: `com.claimone.app`.
-- Current published baseline: `v0.1.0-beta.5` (debug-signed testing APKs, CI-built by GitHub Actions). Published 2026-12-22: https://github.com/xtrinmo/claim-one/releases/tag/v0.1.0-beta.5 with arm64-v8a and armeabi-v7a APKs. 3806 offers deployed to Pages. On-device install/runtime verification is still pending in this workspace.
+- Current published baseline: `v0.1.0-beta.6` (debug-signed testing APKs, CI-built by GitHub Actions from `34087e5`, run 51246470689). Published 2026-12-23: https://github.com/xtrinmo/claim-one/releases/tag/v0.1.0-beta.6 with arm64-v8a and armeabi-v7a APKs. 3808 active offers (573 free, 1758 at 90%+ off, 2774 with ratings, 2902 with genres, 765 Steam release dates) deployed to Pages along with the feed explorer at https://xtrinmo.github.io/claim-one/. On-device install/runtime verification is still pending in this workspace.
 - CI outputs ABI-specific arm64-v8a and armeabi-v7a APKs only. Do not publish new APKs until build, install, and runtime checks pass.
 
 
