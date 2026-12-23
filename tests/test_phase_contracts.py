@@ -234,6 +234,8 @@ class PhaseContracts(unittest.TestCase):
         for helper in ("currentPriceValue", "originalPriceLabel", "effectiveDiscountPercent", "matchesDiscountFilter",
                        "platformKey", "platformLabel", "parseEndDateMillis", "endDateMillis"):
             self.assertIn(helper, data)
+        self.assertIn("import com.claimone.app.data.originalPriceValue", ui)
+        self.assertIn("originalPriceValue() ?: 0.0", ui)
         for kind in ("Free", "90%+", "75%+", "Biggest discount", "Ending soon", "Newest", "Price low to high"):
             self.assertIn(f'"{kind}"', ui)
         self.assertIn('Text("-${item.effectiveDiscountPercent()}%"', ui)

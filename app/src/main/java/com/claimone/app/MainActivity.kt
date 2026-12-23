@@ -109,6 +109,7 @@ import com.claimone.app.data.worthValue
 import com.claimone.app.data.currentPriceLabel
 import com.claimone.app.data.currentPriceValue
 import com.claimone.app.data.originalPriceLabel
+import com.claimone.app.data.originalPriceValue
 import com.claimone.app.data.effectiveDiscountPercent
 import com.claimone.app.data.platformKey
 import com.claimone.app.data.platformLabel
