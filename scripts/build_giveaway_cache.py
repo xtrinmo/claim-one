@@ -37,7 +37,7 @@ STEAM_MAX_PAGES = 40
 GOG_PAGE_SIZE = 48
 GOG_MAX_PAGES = 90
 STORE_MIN_INTERVAL = 1.05
-MIDDLEMAN_HOSTS = {"gamerpower.com", "www.gamerpower.com", "cheapshark.com", "www.cheapshark.com", "freetogame.com", "www.freetogame.com"}
+MIDDLEMAN_HOSTS = {"gamerpower.com", "www.gamerpower.com", "freetogame.com", "www.freetogame.com"}
 STORE_HOSTS = {
     "store.steampowered.com", "store.epicgames.com", "gog.com", "humblebundle.com",
     "play.google.com", "apps.apple.com", "itch.io", "apps.microsoft.com",
@@ -331,12 +331,33 @@ def strip_tags(value: str) -> str:
     return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", value or "")).split())
 
 
+def steam_release_iso(text: str) -> str:
+    raw = strip_tags(text)
+    if not raw:
+        return ""
+    for fmt in ("%b %d, %Y", "%d %b, %Y", "%b %Y"):
+        try:
+            return datetime.strptime(raw, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            continue
+    return ""
+
+
+def steam_review(text: str) -> tuple[str, int]:
+    """Read Steam's review tooltip into a compact label and review count."""
+    plain = html.unescape(text or "")
+    match = re.search(r"(\d+)%\s+of\s+the\s+([\d,]+)\s+user reviews", plain, re.I)
+    if not match:
+        return "", 0
+    return f"{match.group(1)}% positive", int(match.group(2).replace(",", ""))
+
+
 def normalize_steam(document: str) -> list[dict]:
     """Parse Steam's own specials search results into claimable deal rows.
 
     Steam publishes direct app URLs, current and regular prices, the discount
-    badge and artwork in one search response, so no aggregator redirect is
-    involved.
+    badge, release date, review summary and artwork in one search response, so
+    no aggregator redirect is involved.
     """
     result: list[dict] = []
     blocks = re.split(r'(?=<a\s+href="https://store\.steampowered\.com/app/)', document or "")
@@ -364,6 +385,10 @@ def normalize_steam(document: str) -> list[dict]:
             discount = 100
         image_match = re.search(r'<img src="([^"]+)"', block)
         image = secure_image(image_match.group(1)) if image_match else ""
+        released_match = re.search(r'<div class="search_released[^"]*">(.*?)</div>', block, re.S)
+        published = steam_release_iso(released_match.group(1)) if released_match else ""
+        review_match = re.search(r'<span class="search_review_summary[^"]*"[^>]*data-tooltip-html="([^"]*)"', block)
+        rating_label, rating_count = steam_review(review_match.group(1) if review_match else "")
         app_id = app.group(1)
         direct = f"https://store.steampowered.com/app/{app_id}/"
         result.append({
@@ -374,11 +399,12 @@ def normalize_steam(document: str) -> list[dict]:
             "thumbnail": image, "image": image,
             "description": f"Steam sale: {discount}% off. Sale pricing and availability can change; confirm on the official Steam page.",
             "instructions": "Open the official Steam page to buy or add the game to your library.",
-            "open_giveaway_url": direct, "published_date": "",
+            "open_giveaway_url": direct, "published_date": published,
             "type": "Game", "platforms": "Steam", "platform_key": "steam", "platform_label": "Steam",
             "end_date": "", "status": "Active", "gamerpower_url": "", "source": "Steam",
             "code": "", "claim_url": direct, "discount_percent": discount,
             "offer_kind": "Free game" if sale == 0 else "Deal",
+            "rating_label": rating_label, "rating_count": rating_count,
         })
     return result
 
@@ -409,6 +435,18 @@ def gog_discount(product: dict) -> int:
     return int(digits) if digits else 0
 
 
+def gog_review(product: dict) -> tuple[str, int]:
+    """GOG publishes a 0-100 rating that its storefront shows on a /5 scale."""
+    try:
+        count = int(product.get("reviewsCount") or 0)
+        score = int(product.get("reviewsRating") or 0)
+    except (TypeError, ValueError):
+        return "", 0
+    if count <= 0 or score <= 0:
+        return "", 0
+    return f"{min(score, 100) / 10:.1f}/5", count
+
+
 def normalize_gog(products: list[dict]) -> list[dict]:
     result: list[dict] = []
     for product in products:
@@ -425,6 +463,9 @@ def normalize_gog(products: list[dict]) -> list[dict]:
         if sale == 0:
             discount = 100
         image = secure_image(product.get("coverHorizontal") or product.get("coverVertical") or product.get("logo") or "")
+        genres = [str(entry.get("name") or "").strip() for entry in (product.get("genres") or []) if isinstance(entry, dict)]
+        developer = next((str(name).strip() for name in (product.get("developers") or []) if str(name).strip()), "")
+        rating_label, rating_count = gog_review(product)
         result.append({
             "id": f"gog:{product.get('id') or title}", "title": title,
             "worth": f"${original:.2f}" if original > 0 else "FREE",
@@ -438,6 +479,8 @@ def normalize_gog(products: list[dict]) -> list[dict]:
             "end_date": "", "status": "Active", "gamerpower_url": "", "source": "GOG",
             "code": "", "claim_url": link, "discount_percent": discount,
             "offer_kind": "Free game" if sale == 0 else "Deal",
+            "genres": ", ".join(genres[:3]), "developer": developer,
+            "rating_label": rating_label, "rating_count": rating_count,
         })
     return result
 
@@ -487,6 +530,7 @@ def freetogame_rows() -> list[dict]:
                 "end_date": "N/A", "status": "Active", "gamerpower_url": "", "source": "FreeToGame",
                 "code": "", "claim_url": "", "discount_percent": 100, "normal_price": "",
                 "deal_price": "$0.00", "offer_kind": "Free to play",
+                "genres": str(row.get("genre") or "").strip(), "developer": str(row.get("developer") or "").strip(),
             })
     return result
 

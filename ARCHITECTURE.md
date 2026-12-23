@@ -6,7 +6,7 @@
 GitHub Actions — public data only
   GamerPower + Epic public catalog + Steam specials + GOG catalog + FreeToGame + configured HTTPS RSS
       -> normalize, expiry-filter, resolve public redirects, deduplicate
-      -> GitHub Pages giveaways.json
+      -> GitHub Pages giveaways.json + web/feed-explorer.html (site/index.html)
                               |
                               v
 Android app (Kotlin, Compose, WorkManager, DataStore, Custom Tabs, Coil)
@@ -22,13 +22,14 @@ Kotlin owns navigation, forms, offer/network state, image loading, notifications
 ## Offer pipeline
 
 1. `.github/workflows/public-data.yml` runs every three hours or on source-pipeline changes. It fetches public, unauthenticated endpoints only.
-2. The cache normalizes GamerPower (all returned platforms/types), Epic's official free-game promotions, Steam's specials search page (price-ordered walk), GOG's catalog API ordered by discount, FreeToGame games, and configured RSS. Steam and GOG requests share a per-host rate limiter with 429 backoff; GOG stops at the first page whose discount crosses below 75%, Steam stops on a short page or when the bounded page budget is reached. Multi-platform records expand into one listing per platform; expired offers are dropped; duplicates merge by normalized title plus platform label.
+2. The cache normalizes GamerPower (all returned platforms/types), Epic's official free-game promotions, Steam's specials search page (price-ordered walk, including release date and review summary), GOG's catalog API ordered by discount (including genres, developer, rating), FreeToGame games, and configured RSS. Steam and GOG requests share a per-host rate limiter with 429 backoff; GOG stops at the first page whose discount crosses below 75%, Steam stops on a short page or when the bounded page budget is reached. Multi-platform records expand into one listing per platform; expired offers are dropped; duplicates merge by normalized title plus platform label.
 3. Steam, GOG, and Epic rows carry direct first-party store URLs. GamerPower redirects are followed in CI and only accepted when the final URL is a recognized storefront; other links stay informational. Aggregator pages are never treated as owned/claimed state.
-4. CI prints each source count and the total after expiry filtering and deduplication. The output remains a stable JSON array for Android.
+4. CI prints each source count and the total after expiry filtering and deduplication. The output remains a stable JSON array for Android. The Pages deploy also copies `web/feed-explorer.html` to `site/index.html`; that static page reads `./giveaways.json` at runtime for stats, search, discount/platform filters, all four sorts, and manual 30-offer pagination. It renders every feed value through `textContent` and uses no third-party scripts.
 5. The app downloads Pages JSON as the authoritative feed and replaces DataStore only with a valid non-empty result. On failures it retains the last valid non-expired cache and displays the offline/source-error banner with the saved count; it does not silently swap in a smaller partial source. Without a cache, the screen shows a retryable error state.
-6. Cover URLs must be HTTPS. Coil provides memory/disk caching; failed images get a title-initial placeholder and a retry control. Debug builds log image failures and offer-source counts.
+6. Cover URLs must be HTTPS. Coil provides memory/disk caching; failed images get a title-initial placeholder and a retry control that bypasses the disk cache. Debug builds log image failures and offer-source counts.
+7. While the app stays open, a 30-second clock re-evaluates end dates so newly expired offers leave the list without waiting for a refresh. The Free screen shows the cache freshness (`Feed updated …`), labeled total/match counts, and a manual **Load 30 more** control for the full result set.
 
-The published feed keeps the GamerPower/Epic field names and adds `claim_url`, `code`, `discount_percent`, `normal_price`, `deal_price`, `platform_key`, `platform_label`, and `offer_kind`. `Giveaway` models default missing fields so older cache records remain readable.
+The published feed keeps the GamerPower/Epic field names and adds `claim_url`, `code`, `discount_percent`, `normal_price`, `deal_price`, `platform_key`, `platform_label`, `offer_kind`, `rating_label`, `rating_count`, `genres`, and `developer`. `Giveaway` models default missing fields so older cache records remain readable. Offer end dates are parsed from ISO instants, offset timestamps, `YYYY-MM-DD` dates (end of local day), and `YYYY-MM-DD HH:MM:SS` values.
 
 ## Account and provider flow
 

@@ -202,14 +202,20 @@ class PhaseContracts(unittest.TestCase):
     def test_offer_counts_are_labeled_realtime_and_exclude_expired(self):
         ui = read("app/src/main/java/com/claimone/app/MainActivity.kt")
         data = read("app/src/main/java/com/claimone/app/data/FreeData.kt")
-        self.assertIn("val activeItems = remember(items) { items.filterNot { it.isExpired() } }", ui)
+        self.assertIn("var liveClock by remember { mutableLongStateOf(System.currentTimeMillis()) }", ui)
+        self.assertIn("val live = items.filterNot { it.isExpired(liveClock) }", ui)
+        self.assertIn("if (live.size == items.size) items else live", ui)
+        self.assertIn("delay(30_000)", ui)
         self.assertIn("items = activeItems", ui)
         self.assertIn('Text("${items.size} free & high-discount offers"', ui)
         self.assertIn("Icons.Filled.CardGiftcard", ui)
         self.assertIn('"Showing all free & high-discount offers"', ui)
-        self.assertIn('"${filtered.size} offers visible"', ui)
+        self.assertIn('"${filtered.size} of ${items.size} offers match"', ui)
+        self.assertIn('"Showing all ${items.size} offers"', ui)
         self.assertIn('"Free & high-discount offers"', ui)
         self.assertIn("isDefaultBrowse", ui)
+        self.assertIn("cacheUpdatedLabel(cacheUpdatedAt)", ui)
+        self.assertIn("Feed updated ${cacheUpdatedLabel(cacheUpdatedAt)}", ui)
         self.assertNotIn('Text("${filtered.size} visible"', ui)
         self.assertNotIn('AnimatedNumber(items.size', ui)
         for platform in ("Steam", "Epic", "GOG", "Xbox", "PlayStation", "Other"):
@@ -222,9 +228,11 @@ class PhaseContracts(unittest.TestCase):
         ui = read("app/src/main/java/com/claimone/app/MainActivity.kt")
         data = read("app/src/main/java/com/claimone/app/data/FreeData.kt")
         script = read("scripts/build_giveaway_cache.py")
-        for field in ("platform_key", "platform_label", "offer_kind", "normal_price", "deal_price"):
+        for field in ("platform_key", "platform_label", "offer_kind", "normal_price", "deal_price",
+                      "rating_label", "rating_count", "genres", "developer"):
             self.assertIn(field, data)
-        for helper in ("currentPriceValue", "originalPriceLabel", "effectiveDiscountPercent", "matchesDiscountFilter", "platformKey", "platformLabel"):
+        for helper in ("currentPriceValue", "originalPriceLabel", "effectiveDiscountPercent", "matchesDiscountFilter",
+                       "platformKey", "platformLabel", "parseEndDateMillis", "endDateMillis"):
             self.assertIn(helper, data)
         for kind in ("Free", "90%+", "75%+", "Biggest discount", "Ending soon", "Newest", "Price low to high"):
             self.assertIn(f'"{kind}"', ui)
@@ -237,8 +245,19 @@ class PhaseContracts(unittest.TestCase):
         self.assertIn("No fixed end date published", ui)
         self.assertIn("PlatformBadge", ui)
         self.assertIn("platformIcon", ui)
-        self.assertIn("LaunchedEffect(shown.size, filtered.size)", ui)
-        self.assertIn("Load more", ui)
+        self.assertIn("ratingBadge", ui)
+        self.assertIn("if (item.ratingBadge().isNotBlank()) OfferTag(item.ratingBadge())", ui)
+        self.assertIn('val meta = listOf(item.genres.trim(), item.developer.trim())', ui)
+        self.assertIn('Text("Load 30 more")', ui)
+        self.assertIn('"Showing ${shown.size} of ${filtered.size} matching offers"', ui)
+        self.assertNotIn("LaunchedEffect(shown.size, filtered.size)", ui)
+        self.assertIn("diskCacheKey(if (retry == 0) source else null)", ui)
+        self.assertIn('"Clear filters"', ui)
+        self.assertIn('onResetFilters = { search = ""; platform = "All"; offerKind = "All"; sort = "Ending soon" }', ui)
+        self.assertIn('if (retryLabel == "Retry") Icons.Filled.Refresh else Icons.Filled.Clear', ui)
+        self.assertIn('Text(if (item.currentPriceValue() > 0.0) "Open deal" else "Claim", maxLines = 1, softWrap = false)', ui)
+        self.assertIn('Text(if (item.currentPriceValue() > 0.0) "Open deal" else "Claim")', ui)
+        self.assertIn('Paid deal: $paidLabel. Claim One only opens the official store page', ui)
         self.assertIn("Showing all free & high-discount offers", ui)
         self.assertIn("feedError", ui)
         self.assertIn("Could not refresh offers", data)
@@ -252,6 +271,25 @@ class PhaseContracts(unittest.TestCase):
         self.assertIn("polite_json", script)
         self.assertIn("offer_kind", script)
         self.assertIn("deal_price", script)
+
+    def test_public_feed_explorer_is_published_with_pages_cache(self):
+        page = read("web/feed-explorer.html")
+        workflow = read(".github/workflows/public-data.yml")
+        self.assertIn("cp web/feed-explorer.html site/index.html", workflow)
+        self.assertIn('"web/feed-explorer.html"', workflow)
+        for token in (
+            "Free &amp; high-discount offers", "./giveaways.json", "Ending soon", "Biggest discount", "Newest", "Price low to high",
+            'data-discount="Free"', 'data-discount="90%+"', 'data-discount="75%+"',
+            'data-platform="steam"', 'data-platform="epic"', 'data-platform="gog"',
+            'data-platform="xbox"', 'data-platform="playstation"', 'data-platform="other"',
+            "prefers-reduced-motion", "aria-live", "claim_url", "open_giveaway_url",
+            "No fixed end date published", "Limited-time sale · end not published",
+            "releases/latest", "Load 30 more",
+        ):
+            self.assertIn(token, page)
+        # Offer data must be rendered through textContent; the only innerHTML use is a static icon.
+        self.assertEqual(page.count("innerHTML"), 1)
+        self.assertNotIn("http://", page)
 
     def test_vault_never_asks_for_unset_master_password(self):
         ui = read("app/src/main/java/com/claimone/app/MainActivity.kt")

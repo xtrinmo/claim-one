@@ -77,6 +77,10 @@ data class Giveaway(
     val platform_key: String = "",
     val platform_label: String = "",
     val offer_kind: String = "",
+    val rating_label: String = "",
+    val rating_count: Int = 0,
+    val genres: String = "",
+    val developer: String = "",
 )
 
 class FreeDataStore(private val context: Context) {
@@ -192,12 +196,28 @@ class FreeDataStore(private val context: Context) {
 }
 
 fun Giveaway.claimUrl(): String = claim_url.takeIf { it.startsWith("https://", true) }.orEmpty()
+
+/** Parses the public feed's end-date variants into epoch milliseconds. */
+fun parseEndDateMillis(value: String): Long? {
+    val raw = value.trim()
+    if (raw.isBlank() || raw.equals("N/A", true) || raw.equals("never", true) || raw.equals("unknown", true)) return null
+    return runCatching { Instant.parse(raw).toEpochMilli() }
+        .recoverCatching { java.time.OffsetDateTime.parse(raw).toInstant().toEpochMilli() }
+        .recoverCatching {
+            java.time.LocalDate.parse(raw.replace('.', '-')).atTime(java.time.LocalTime.MAX)
+                .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        }
+        .recoverCatching {
+            java.time.LocalDateTime.parse(raw.replace(' ', 'T'))
+                .atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        }
+        .getOrNull()
+}
+
+fun Giveaway.endDateMillis(): Long? = parseEndDateMillis(end_date)
 fun Giveaway.isExpired(nowMillis: Long = System.currentTimeMillis()): Boolean {
-    val raw = end_date.trim()
-    if (raw.isBlank() || raw.equals("N/A", true) || raw.equals("never", true)) return false
-    val expiry = runCatching { java.time.LocalDateTime.parse(raw.replace(' ', 'T')).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli() }
-        .recoverCatching { java.time.Instant.parse(raw).toEpochMilli() }.getOrNull()
-    return expiry != null && expiry <= nowMillis
+    val expiry = endDateMillis() ?: return false
+    return expiry <= nowMillis
 }
 fun Giveaway.platformKey(): String {
     val explicit = platform_key.trim().lowercase()

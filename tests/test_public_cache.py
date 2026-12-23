@@ -88,7 +88,9 @@ class PublicCacheTests(unittest.TestCase):
     def test_gog_parser_keeps_75_percent_and_builds_direct_store_links(self):
         products = [
             {"id": "1", "title": "Deep GOG Game", "storeLink": "https://www.gog.com/en/game/deep", "coverHorizontal": "https://images.gog-statics.com/deep.png",
-             "price": {"discount": "-90%", "finalMoney": {"amount": "1.99"}, "baseMoney": {"amount": "19.99"}}, "releaseDate": "2020.01.02"},
+             "price": {"discount": "-90%", "finalMoney": {"amount": "1.99"}, "baseMoney": {"amount": "19.99"}}, "releaseDate": "2020.01.02",
+             "genres": [{"name": "Action"}, {"name": "Adventure"}, {"name": "Stealth"}, {"name": "Extra"}],
+             "developers": ["Asobo Studio"], "reviewsRating": 45, "reviewsCount": 2043},
             {"id": "2", "title": "Shallow GOG Game", "storeLink": "https://www.gog.com/en/game/shallow",
              "price": {"discount": "-74%", "finalMoney": {"amount": "5.20"}, "baseMoney": {"amount": "19.99"}}},
             {"id": "3", "title": "Free GOG Game", "storeLink": "https://www.gog.com/en/game/free",
@@ -101,8 +103,33 @@ class PublicCacheTests(unittest.TestCase):
         self.assertEqual(rows[0]["claim_url"], "https://www.gog.com/en/game/deep")
         self.assertEqual(rows[0]["deal_price"], "$1.99")
         self.assertEqual(rows[0]["normal_price"], "$19.99")
+        self.assertEqual(rows[0]["genres"], "Action, Adventure, Stealth")
+        self.assertEqual(rows[0]["developer"], "Asobo Studio")
+        self.assertEqual(rows[0]["rating_label"], "4.5/5")
+        self.assertEqual(rows[0]["rating_count"], 2043)
+        self.assertEqual(rows[0]["published_date"], "2020-01-02")
         self.assertEqual(rows[1]["discount_percent"], 100)
         self.assertEqual(rows[1]["offer_kind"], "Free game")
+        self.assertEqual(rows[1]["rating_label"], "")
+        self.assertEqual(rows[1]["rating_count"], 0)
+
+    def test_steam_parser_reads_release_date_and_review_summary(self):
+        document = """<a href="https://store.steampowered.com/app/42/Test_Game/" data-ds-appid="42" class="search_result_row">
+            <div class="search_capsule"><img src="https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/42/capsule.jpg"></div>
+            <span class="title">Test Game</span>
+            <div class="search_released responsive_secondrow">Sep 17, 2015</div>
+            <div class="search_reviewscore responsive_secondrow"><span class="search_review_summary positive" data-tooltip-html="Mostly Positive&lt;br&gt;73% of the 10,840 user reviews for this game are positive.&lt;br&gt;&lt;br&gt;More"></span></div>
+            <div class="discount_block search_discount_block" data-discount="80"><div class="discount_original_price">$29.99</div><div class="discount_final_price">$5.99</div></div></a>"""
+        rows = CACHE.normalize_steam(document)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["title"], "Test Game")
+        self.assertEqual(rows[0]["published_date"], "2015-09-17")
+        self.assertEqual(rows[0]["rating_label"], "73% positive")
+        self.assertEqual(rows[0]["rating_count"], 10840)
+        self.assertEqual(CACHE.steam_release_iso("Coming soon"), "")
+        self.assertEqual(CACHE.steam_release_iso("Q4 2026"), "")
+        self.assertEqual(CACHE.steam_review("No reviews yet"), ("", 0))
+        self.assertEqual(CACHE.steam_review("Very Positive&lt;br&gt;94% of the 1,234 user reviews"), ("94% positive", 1234))
 
     def test_gog_rows_stop_after_crossing_the_discount_threshold(self):
         def products(page: int, deep: int, shallow: int) -> list[dict]:

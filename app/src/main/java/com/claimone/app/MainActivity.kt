@@ -97,6 +97,7 @@ import com.claimone.app.data.FreeDataStore
 import com.claimone.app.data.Giveaway
 import com.claimone.app.data.OFFICIAL_SECURITY_URLS
 import com.claimone.app.data.claimUrl
+import com.claimone.app.data.endDateMillis
 import com.claimone.app.data.isExpired
 import com.claimone.app.data.matchesPlatform
 import com.claimone.app.auth.LoginMethod
@@ -360,7 +361,21 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int, onIncomingConsume
     val snackbar = remember { SnackbarHostState() }
     val clipboard = LocalClipboardManager.current
     val reduceMotion = remember(context) { reducedMotionEnabled(context) }
-    val activeItems = remember(items) { items.filterNot { it.isExpired() } }
+    // Re-evaluate end dates while the app stays open so ended offers disappear
+    // on their own, not only after the next feed refresh.
+    var liveClock by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(30_000)
+            liveClock = System.currentTimeMillis()
+        }
+    }
+    val activeItems = remember(items, liveClock) {
+        val live = items.filterNot { it.isExpired(liveClock) }
+        // Keep the same list instance when nothing expired so downstream
+        // filtering, sorting and card rows are not rebuilt every tick.
+        if (live.size == items.size) items else live
+    }
 
     suspend fun refresh() {
         busy = true
@@ -584,6 +599,7 @@ private fun ClaimOneApp(incomingUri: Uri?, resumeVersion: Int, onIncomingConsume
                             onDetail = { selectedDetail = it }, onCopyCode = { copyText(context, it); message = "Public coupon code copied" },
                             onClaim = { selectedClaim = it },
                             onRetry = { scope.launch { refresh() } },
+                            onResetFilters = { search = ""; platform = "All"; offerKind = "All"; sort = "Ending soon" },
                             onToggleClaimed = { item ->
                                 val before = claimed
                                 val beforeLibrary = claimedLibrary
@@ -1110,7 +1126,7 @@ private fun FreeScreen(
     items: List<Giveaway>, claimed: Set<String>, saved: Set<String>, bangla: Boolean, search: String, selectedPlatform: String,
     sort: String, offerKind: String, offline: Boolean, feedError: String?, cacheUpdatedAt: String?, busy: Boolean,
     onSearch: (String) -> Unit, onPlatform: (String) -> Unit, onSort: (String) -> Unit, onOfferKind: (String) -> Unit,
-    onDetail: (Giveaway) -> Unit, onCopyCode: (String) -> Unit, onRetry: () -> Unit,
+    onDetail: (Giveaway) -> Unit, onCopyCode: (String) -> Unit, onRetry: () -> Unit, onResetFilters: () -> Unit,
     onClaim: (Giveaway) -> Unit, onToggleClaimed: (Giveaway) -> Unit, onToggleSaved: (Giveaway) -> Unit, onBuzz: () -> Unit,
     reduceMotion: Boolean,
 ) {
@@ -1118,22 +1134,31 @@ private fun FreeScreen(
     val discountFilters = listOf("All", "Free", "90%+", "75%+")
     val sortOptions = listOf("Ending soon", "Biggest discount", "Newest", "Price low to high")
     val isDefaultBrowse = search.isBlank() && selectedPlatform == "All" && offerKind == "All" && sort == "Ending soon"
-    val filtered = remember(items, search, selectedPlatform, sort, claimed, offerKind) {
+    val filtered = remember(items, search, selectedPlatform, sort, offerKind) {
         val matching = items.filter { item ->
             item.matchesPlatform(selectedPlatform) &&
                 item.matchesDiscountFilter(offerKind) &&
                 (search.isBlank() || item.title.contains(search, true) || item.platformLabel().contains(search, true) ||
-                    item.platforms.contains(search, true) || item.description.contains(search, true))
+                    item.platforms.contains(search, true) || item.description.contains(search, true) ||
+                    item.source.contains(search, true) || item.offer_kind.contains(search, true) ||
+                    item.genres.contains(search, true) || item.developer.contains(search, true))
         }
         when (sort) {
-            "Biggest discount" -> matching.sortedWith(compareByDescending<Giveaway> { it.effectiveDiscountPercent() }
-                .thenBy { it.expiryEpochMillis() ?: Long.MAX_VALUE }.thenBy { it.title.lowercase() })
+            "Biggest discount" -> matching.sortedWith(
+                compareByDescending<Giveaway> { it.effectiveDiscountPercent() }
+                    .thenByDescending { it.originalPriceValue() ?: 0.0 }
+                    .thenBy { it.expiryEpochMillis() ?: Long.MAX_VALUE }
+                    .thenBy { it.title.lowercase() }
+            )
             "Newest" -> matching.sortedWith(compareByDescending<Giveaway> { it.published_date }
-                .thenByDescending { it.effectiveDiscountPercent() })
+                .thenByDescending { it.effectiveDiscountPercent() }
+                .thenBy { it.title.lowercase() })
             "Price low to high" -> matching.sortedWith(compareBy<Giveaway> { it.currentPriceValue() }
                 .thenByDescending { it.effectiveDiscountPercent() }.thenBy { it.title.lowercase() })
             else -> matching.sortedWith(compareBy<Giveaway> { it.expiryEpochMillis() ?: Long.MAX_VALUE }
-                .thenByDescending { it.effectiveDiscountPercent() }.thenBy { it.title.lowercase() })
+                .thenByDescending { it.effectiveDiscountPercent() }
+                .thenByDescending { it.originalPriceValue() ?: 0.0 }
+                .thenBy { it.title.lowercase() })
         }
     }
     var visibleCount by remember(search, selectedPlatform, sort, offerKind, items) { mutableIntStateOf(30) }
@@ -1164,6 +1189,13 @@ private fun FreeScreen(
                         colors = OutlinedTextFieldDefaults.colors(unfocusedContainerColor = SurfaceWhite, focusedContainerColor = SurfaceWhite,
                             unfocusedBorderColor = Border, focusedBorderColor = Color.White, unfocusedTextColor = Ink, focusedTextColor = Ink,
                             unfocusedPlaceholderColor = Muted, focusedPlaceholderColor = Muted, cursorColor = Ink))
+                    if (cacheUpdatedAt != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Icon(Icons.Filled.Schedule, null, tint = Muted, modifier = Modifier.size(13.dp))
+                            Text("Feed updated ${cacheUpdatedLabel(cacheUpdatedAt)}", color = Muted, fontSize = 11.sp,
+                                lineHeight = 15.sp, maxLines = 1, softWrap = false)
+                        }
+                    }
                 }
             }
         }
@@ -1172,8 +1204,9 @@ private fun FreeScreen(
                 Column(Modifier.weight(1f)) {
                     Text("Browse", fontSize = 20.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold, color = Ink)
                     Text(when {
-                        !isDefaultBrowse -> "${filtered.size} offers visible"
                         items.isEmpty() -> "No active free or high-discount offers"
+                        filtered.size != items.size -> "${filtered.size} of ${items.size} offers match"
+                        !isDefaultBrowse -> "Showing all ${items.size} offers"
                         else -> "Showing all free & high-discount offers"
                     }, color = Muted, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, softWrap = false)
                 }
@@ -1202,7 +1235,7 @@ private fun FreeScreen(
                         Spacer(Modifier.width(8.dp))
                         Column(Modifier.weight(1f)) {
                             Text(feedError ?: "Offline · showing saved offers", color = Ink, fontSize = 12.sp, lineHeight = 16.sp)
-                            Text("Saved cache: ${cacheUpdatedAt ?: "time unknown"} · ${items.size} offers kept", color = Muted, fontSize = 11.sp, lineHeight = 15.sp)
+                            Text("Saved cache: ${cacheUpdatedLabel(cacheUpdatedAt)} · ${items.size} offers kept", color = Muted, fontSize = 11.sp, lineHeight = 15.sp)
                         }
                     }
                 }
@@ -1210,21 +1243,25 @@ private fun FreeScreen(
         }
         if (busy && items.isEmpty()) items(4) { SkeletonCard() }
         else if (filtered.isEmpty()) item {
-            EmptyCard(if (offline || feedError != null) "No saved offers yet" else "No matching offers",
+            val hasNoSource = offline || feedError != null || items.isEmpty()
+            EmptyCard(
+                if (offline || feedError != null) "No saved offers yet" else if (items.isEmpty()) "No active offers right now" else "No matching offers",
                 if (offline || feedError != null) "Connect once to download the full free & high-discount feed. Saved offers stay available when offline."
-                else "Try another platform or discount filter. Pull down or tap Retry to refresh.", onRetry)
+                else if (items.isEmpty()) "Pull down or tap Retry to refresh the public feed."
+                else "Try another platform or discount filter, or clear the active filters.",
+                if (hasNoSource) onRetry else onResetFilters,
+                if (hasNoSource) "Retry" else "Clear filters",
+            )
         } else {
             items(shown, key = { it.id }) { offer ->
                 GiveawayCard(offer, offer.id in claimed, offer.id in saved, reduceMotion, onOpen = { onDetail(offer) }, onClaim = { onClaim(offer); onBuzz() },
                     onSave = { onToggleSaved(offer) }, onClaimed = { onToggleClaimed(offer) }, onCopyCode = { onCopyCode(offer.code) })
             }
             if (shown.size < filtered.size) item(key = "load-more") {
-                LaunchedEffect(shown.size, filtered.size) {
-                    visibleCount = (visibleCount + 30).coerceAtMost(filtered.size)
-                }
-                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.Center) {
+                Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Showing ${shown.size} of ${filtered.size} matching offers", color = Muted, fontSize = 12.sp, lineHeight = 16.sp)
                     OutlinedButton(onClick = { visibleCount = (visibleCount + 30).coerceAtMost(filtered.size) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text("Load more · ${shown.size} of ${filtered.size} offers shown")
+                        Text("Load 30 more")
                     }
                 }
             }
@@ -1327,6 +1364,7 @@ private fun platformIcon(value: String): ImageVector = when (value.trim().lowerc
                         PlatformBadge(item)
                         OfferTag(item.displayType())
                         if (!item.source.equals(item.platformLabel(), true) && !item.source.equals(item.platforms, true)) OfferTag(item.source.ifBlank { "Public source" })
+                        if (item.ratingBadge().isNotBlank()) OfferTag(item.ratingBadge())
                     }
                 }
                 val saveSource = remember { MutableInteractionSource() }
@@ -1369,7 +1407,9 @@ private fun platformIcon(value: String): ImageVector = when (value.trim().lowerc
                 }
                 Spacer(Modifier.weight(1f))
                 val claimSource = remember { MutableInteractionSource() }
-                Button(onClick = onClaim, interactionSource = claimSource, modifier = Modifier.height(48.dp).pressScaleVisual(claimSource), shape = RoundedCornerShape(16.dp)) { Text("Claim", maxLines = 1, softWrap = false) }
+                Button(onClick = onClaim, interactionSource = claimSource, modifier = Modifier.height(48.dp).pressScaleVisual(claimSource), shape = RoundedCornerShape(16.dp)) {
+                    Text(if (item.currentPriceValue() > 0.0) "Open deal" else "Claim", maxLines = 1, softWrap = false)
+                }
             }
         }
     }
@@ -1386,10 +1426,15 @@ private fun platformIcon(value: String): ImageVector = when (value.trim().lowerc
     val source = item.image.takeIf { it.startsWith("https://", true) } ?: item.thumbnail.takeIf { it.startsWith("https://", true) }
     var retry by remember(source) { mutableIntStateOf(0) }
     val context = LocalContext.current
-    val painter = rememberAsyncImagePainter(
-        model = ImageRequest.Builder(context).data(source).memoryCacheKey("${source.orEmpty()}-$retry")
-            .diskCacheKey(source).crossfade(300).build(),
-    )
+    val model = remember(source, retry) {
+        ImageRequest.Builder(context).data(source)
+            .memoryCacheKey("${source.orEmpty()}-$retry")
+            // A retry bypasses the disk cache so a previously failed or stale
+            // image is fetched again instead of being served from cache.
+            .diskCacheKey(if (retry == 0) source else null)
+            .crossfade(300).build()
+    }
+    val painter = rememberAsyncImagePainter(model = model)
     val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "cover-shimmer")
     val shimmer by transition.animateFloat(
         initialValue = 0f, targetValue = if (AnimationPreferences.enabled(AnimationPreferences.shimmer)) 1f else 0f,
@@ -1398,7 +1443,7 @@ private fun platformIcon(value: String): ImageVector = when (value.trim().lowerc
             repeatMode = androidx.compose.animation.core.RepeatMode.Restart,
         ), label = "cover-shimmer-offset",
     )
-    LaunchedEffect(painter.state, source) {
+    LaunchedEffect(painter.state, source, retry) {
         if (painter.state is AsyncImagePainter.State.Error && BuildConfig.DEBUG) {
             android.util.Log.w("Claim OneImages", "Cover failed (${item.source}): ${item.id} ${source.orEmpty()}")
         }
@@ -1416,7 +1461,7 @@ private fun platformIcon(value: String): ImageVector = when (value.trim().lowerc
             else -> {
                 Text(item.title.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?", color = Muted, fontSize = 30.sp,
                     fontWeight = FontWeight.Medium, modifier = Modifier.align(Alignment.Center))
-                IconButton(onClick = { retry++ }, modifier = Modifier.align(Alignment.TopEnd).size(44.dp)) {
+                if (source != null) IconButton(onClick = { retry++ }, modifier = Modifier.align(Alignment.TopEnd).size(44.dp)) {
                     Icon(Icons.Filled.Refresh, "Retry image", tint = Muted)
                 }
             }
@@ -1434,13 +1479,29 @@ private fun Giveaway.displayType(): String = when {
     else -> type.ifBlank { "Game" }
 }
 
-private fun Giveaway.expiryEpochMillis(): Long? {
-    val value = end_date.trim()
-    if (value.isBlank() || value.equals("N/A", true) || value.equals("never", true)) return null
-    return runCatching { java.time.LocalDateTime.parse(value.replace(' ', 'T')).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli() }
-        .recoverCatching { java.time.Instant.parse(value).toEpochMilli() }
-        .recoverCatching { java.time.OffsetDateTime.parse(value).toInstant().toEpochMilli() }
-        .getOrNull()
+private fun Giveaway.expiryEpochMillis(): Long? = endDateMillis()
+
+private fun Giveaway.ratingBadge(): String {
+    val label = rating_label.trim()
+    if (label.isBlank()) return ""
+    val count = rating_count
+    val formatted = java.text.NumberFormat.getIntegerInstance().format(count)
+    return "★ $label" + if (count > 0) " · $formatted reviews" else ""
+}
+
+private fun cacheUpdatedLabel(raw: String?): String {
+    if (raw.isNullOrBlank()) return "time unknown"
+    val instant = runCatching { java.time.Instant.parse(raw) }.getOrNull() ?: return raw
+    val minutes = ((System.currentTimeMillis() - instant.toEpochMilli()).coerceAtLeast(0)) / 60_000
+    val ago = when {
+        minutes < 1 -> "just now"
+        minutes < 60 -> "$minutes min ago"
+        minutes < 24 * 60 -> "${minutes / 60} hr ago"
+        else -> "${minutes / (24 * 60)} d ago"
+    }
+    val local = instant.atZone(java.time.ZoneId.systemDefault())
+        .format(java.time.format.DateTimeFormatter.ofPattern("MMM d, HH:mm"))
+    return "$local · $ago"
 }
 
 private fun Giveaway.expiryLabel(): String {
@@ -1467,6 +1528,7 @@ private fun Giveaway.expiryLabel(): String {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 PlatformBadge(item); OfferTag(item.displayType())
                 if (!item.source.equals(item.platformLabel(), true) && !item.source.equals(item.platforms, true)) OfferTag(item.source.ifBlank { "Public source" })
+                if (item.ratingBadge().isNotBlank()) OfferTag(item.ratingBadge())
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Surface(color = Panel, shape = RoundedCornerShape(50), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
@@ -1480,6 +1542,8 @@ private fun Giveaway.expiryLabel(): String {
                 Text(item.currentPriceLabel(), color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, softWrap = false)
             }
             Text(item.expiryLabel(), color = Muted, fontSize = 12.sp)
+            val meta = listOf(item.genres.trim(), item.developer.trim()).filter { it.isNotBlank() }.joinToString(" · ")
+            if (meta.isNotBlank()) Text(meta, color = Muted, fontSize = 12.sp)
             Text("Source: ${item.source.ifBlank { "Public source" }}", color = Muted, fontSize = 12.sp)
             Text(item.description.ifBlank { "No extra description was published for this offer." }, color = Color.White, fontSize = 15.sp, lineHeight = 22.sp)
             if (item.instructions.isNotBlank()) {
@@ -1495,7 +1559,7 @@ private fun Giveaway.expiryLabel(): String {
                 Text("Use at: ${item.platforms.ifBlank { item.source }}", color = Muted, fontSize = 12.sp)
             }
         }
-    }, confirmButton = { Button(onClick = onClaim, modifier = Modifier.heightIn(min = 52.dp)) { Text("Claim") } }, dismissButton = {
+    }, confirmButton = { Button(onClick = onClaim, modifier = Modifier.heightIn(min = 52.dp)) { Text(if (item.currentPriceValue() > 0.0) "Open deal" else "Claim") } }, dismissButton = {
         Row {
             TextButton(onClick = onSave, modifier = Modifier.heightIn(min = 48.dp)) { Icon(Icons.Filled.BookmarkBorder, null); Text("Save") }
             TextButton(onClick = onShare, modifier = Modifier.heightIn(min = 48.dp)) { Icon(Icons.Filled.Share, null); Text("Share") }
@@ -1536,7 +1600,7 @@ private fun shareOffer(context: Context, item: Giveaway) {
     runCatching { context.startActivity(Intent.createChooser(send, "Share offer")) }
 }
 
-@Composable private fun EmptyCard(title: String, body: String, onRetry: (() -> Unit)? = null) {
+@Composable private fun EmptyCard(title: String, body: String, onRetry: (() -> Unit)? = null, retryLabel: String = "Retry") {
     val floatTransition = rememberInfiniteTransition(label = "empty-float")
     val float by floatTransition.animateFloat(
         initialValue = 0f,
@@ -1554,7 +1618,7 @@ private fun shareOffer(context: Context, item: Giveaway) {
             Spacer(Modifier.height(8.dp))
             Text(title, color = Ink, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, lineHeight = 26.sp, letterSpacing = (-0.5).sp)
             Text(body, color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
-            if (onRetry != null) { Spacer(Modifier.height(8.dp)); OutlinedButton(onClick = onRetry, modifier = Modifier.heightIn(min = 48.dp)) { Icon(Icons.Filled.Refresh, null); Text("Retry") } }
+            if (onRetry != null) { Spacer(Modifier.height(8.dp)); OutlinedButton(onClick = onRetry, modifier = Modifier.heightIn(min = 48.dp)) { Icon(if (retryLabel == "Retry") Icons.Filled.Refresh else Icons.Filled.Clear, null); Text(retryLabel) } }
         }
     }
 }
@@ -1570,7 +1634,12 @@ private fun ClaimDialog(item: Giveaway, accounts: List<AccountSummary>, preferre
     }
     AlertDialog(onDismissRequest = onDismiss, title = { Text("Ready to claim?") },
         text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val regular = item.originalPriceLabel()
+            val paidLabel = if (regular.isNotBlank()) "${item.currentPriceLabel()} (regular $regular)" else item.currentPriceLabel()
             Text(item.title, fontWeight = FontWeight.SemiBold)
+            if (item.currentPriceValue() > 0.0) {
+                Text("Paid deal: $paidLabel. Claim One only opens the official store page; you review the price and complete any purchase there yourself.", color = Ink, fontSize = 13.sp, lineHeight = 18.sp)
+            }
             Text("Choose the linked account first. Claim One opens the official provider page; it never submits credentials or handles CAPTCHA.", color = Muted, fontSize = 13.sp)
             if (matching.isNotEmpty()) {
                 ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
